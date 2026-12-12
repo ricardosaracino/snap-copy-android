@@ -117,6 +117,7 @@ class GalleryDeviceTest {
             }
         }
         compose.onNodeWithText("Downloading files").assertIsDisplayed()
+        compose.onNodeWithText("Downloading keeps your phone awake", substring = true).assertIsDisplayed()
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
         compose.onNodeWithText("Downloading files").assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()

@@ -127,6 +127,7 @@ private fun PillAction(icon: Int, label: String, enabled: Boolean, action: () ->
 @Composable
 private fun ProgressDialog(progress: BatchProgress, cancel: () -> Unit) {
     Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)) {
+        KeepDownloadScreenAwake()
         Surface(shape = RoundedCornerShape(18.dp), color = Charcoal) {
             Column(Modifier.fillMaxWidth().padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 8.dp)) {
                 Text("Downloading files", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
@@ -160,6 +161,12 @@ private fun ProgressDialog(progress: BatchProgress, cancel: () -> Unit) {
                     gapSize = 0.dp,
                 ) {}
                 Spacer(Modifier.height(12.dp))
+                Text(
+                    "Downloading keeps your phone awake while this app is open. The screen dims after 30 seconds of inactivity; touch to brighten.",
+                    color = Muted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(4.dp))
                 TextButton(onClick = cancel, enabled = !progress.cancelling, modifier = Modifier.align(Alignment.End)) {
                     Text(if (progress.cancelling) "Cancelling…" else "Cancel")
                 }

@@ -10,6 +10,8 @@ The header shows the first image with a working preview in the transfer’s orig
 
 During a download, **Cancel** keeps completed files and removes the partial output. Saved and failed badges identify individual results. Tap a failed badge for the reason, or **Retry failed** to download those files again. Rotation preserves the active batch.
 
+Keep the app open while downloading. The download dialog keeps the screen awake and dims it after 30 seconds without interaction. Touching the screen or using a key restores the previous brightness and restarts the timer. Finishing, cancelling, or leaving the app restores normal screen behavior.
+
 | Before download | After download |
 | --- | --- |
 | <img src="docs/screenshots/before-download.png" width="300" alt="Snap Copy gallery with five files selected and ready to download"> | <img src="docs/screenshots/after-download.png" width="300" alt="The same gallery after download, showing five saved files and zero failures"> |
