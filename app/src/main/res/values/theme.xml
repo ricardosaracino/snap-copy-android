@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">Snap Copy</string>
-    <color name="launcher_background">#18181B</color>
     <color name="brand_fuchsia">#E879F9</color>
     <style name="Theme.SnapCopy" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#000000</item>

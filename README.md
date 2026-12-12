@@ -12,13 +12,15 @@ During a download, **Cancel** keeps completed files and removes the partial outp
 
 Keep the app open while downloading. The download dialog keeps the screen awake and dims it after 30 seconds without interaction. Touching the screen or using a key restores the previous brightness and restarts the timer. Finishing, cancelling, or leaving the app restores normal screen behavior.
 
-| Before download | After download |
-| --- | --- |
+| Before download                                                                                                                     | After download                                                                                                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | <img src="docs/screenshots/before-download.png" width="300" alt="Snap Copy gallery with five files selected and ready to download"> | <img src="docs/screenshots/after-download.png" width="300" alt="The same gallery after download, showing five saved files and zero failures"> |
 
 ## Development
 
 Snap Copy supports Android 8.0 (API 26) and newer, targets Android 16 (API 36), and compiles against SDK 37.1. Its application ID is `cc.snapcopy.app`. The gallery uses Jetpack Compose Foundation, Material 3 and Coil 3.7. OkHttp streams the original files.
+
+Launcher resources include adaptive icons for Android 8 and newer, monochrome layers for Android 13 themed icons, and standard and round PNGs in five densities. The fuchsia mark uses a near-black background and a transparent lightning-bolt cutout. The matching 512 × 512 Play Store icon is in [store/play-icon.png](store/play-icon.png).
 
 Open the repository root in Android Studio and sync the Gradle project. Install Android SDK Platform 37.1, Build Tools 36.0.0 and Platform Tools through SDK Manager. For the command line, set `JAVA_HOME` to a JDK 21 installation. The Gradle daemon uses Amazon Corretto 21, and Kotlin 2.5 compiles to Java 17 bytecode. The wrapper downloads Gradle 9.9.4 and verifies its checksum.
 
