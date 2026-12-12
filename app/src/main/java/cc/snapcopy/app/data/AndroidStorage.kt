@@ -1,0 +1,148 @@
+package cc.snapcopy.app.data
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import android.provider.MediaStore
+import android.webkit.MimeTypeMap
+import androidx.core.net.toUri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.io.InputStream
+
+class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
+    private val resolver = context.contentResolver
+    private val preferences = context.getSharedPreferences("destination", Context.MODE_PRIVATE)
+    private val grantFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+
+    override val current: Destination?
+        get() = preferences.getString("tree", null)?.let { Destination.Folder(it) }
+            ?: if (Build.VERSION.SDK_INT >= 29) Destination.Downloads else null
+
+    override suspend fun writable(destination: Destination): Boolean = withContext(Dispatchers.IO) {
+        when (destination) {
+            Destination.Downloads -> Build.VERSION.SDK_INT >= 29
+            is Destination.Folder -> runCatching { writableTree(destination.uri.toUri()) }.getOrDefault(defaultValue = false)
+        }
+    }
+
+    private fun root(tree: Uri): Uri =
+        DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+
+    private fun writableTree(tree: Uri): Boolean {
+        return resolver.persistedUriPermissions.any { (it.uri == tree) && it.isWritePermission } &&
+            (resolver.query(root(tree), arrayOf(Document.COLUMN_FLAGS), null, null, null)?.use {
+                it.moveToFirst() && ((it.getInt(0) and Document.FLAG_DIR_SUPPORTS_CREATE) != 0)
+            } == true)
+    }
+
+    private fun releaseGrant(tree: Uri) {
+        try {
+            resolver.releasePersistableUriPermission(tree, grantFlags)
+        } catch (_: RuntimeException) {
+            // The grant can already be revoked or its provider removed during cleanup.
+        }
+    }
+
+    override suspend fun remember(uri: String): Destination.Folder = withContext(Dispatchers.IO) {
+        val tree = uri.toUri()
+        val previous = (current as? Destination.Folder)?.uri
+        resolver.takePersistableUriPermission(tree, grantFlags)
+        try {
+            if (!writableTree(tree)) throw IOException("Choose a folder that allows new files.")
+            // Release the previous grant only after the new URI is on disk.
+            @Suppress("UseKtx")
+            val stored = preferences.edit().putString("tree", uri).commit()
+            if (!stored) throw IOException("Could not remember the selected folder.")
+        } catch (error: Exception) {
+            if (uri != previous) releaseGrant(tree)
+            throw error
+        }
+        if ((previous != null) && (previous != uri)) {
+            releaseGrant(previous.toUri())
+        }
+        Destination.Folder(uri)
+    }
+
+    private fun createDocument(tree: Uri, name: String, mime: String): Uri {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val names = resolver.query(children, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
+            buildSet<String> { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        } ?: throw IOException("Could not read the selected folder.")
+        val displayName = availableName(name, names)
+        return DocumentsContract.createDocument(resolver, root(tree), mime, displayName)
+            ?: throw IOException("Could not create a file in the selected folder.")
+    }
+
+    override fun write(
+        destination: Destination,
+        name: String,
+        source: InputStream,
+        length: Long?,
+        requests: TransferRequests,
+        progress: (Long, Long?) -> Unit,
+    ) {
+        requests.checkActive()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
+            ?: "application/octet-stream"
+        val uri = when (destination) {
+            is Destination.Folder -> createDocument(destination.uri.toUri(), name, mime)
+            Destination.Downloads -> {
+                if (Build.VERSION.SDK_INT < 29) throw IOException("Choose a folder before saving on this device.")
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Snap Copy/")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                resolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+                    ?: throw IOException("Could not create a file in Downloads.")
+            }
+        }
+        var committed = false
+        try {
+            val output = resolver.openOutputStream(uri, "w") ?: throw IOException("Could not open the output file.")
+            output.use {
+                val buffer = ByteArray(64 * 1024)
+                var bytes = 0L
+                progress(bytes, length)
+                while (true) {
+                    requests.checkActive()
+                    val count = source.read(buffer)
+                    if (count == -1) break
+                    it.write(buffer, 0, count)
+                    bytes += count
+                    progress(bytes, length)
+                }
+                if ((length != null) && (bytes != length)) throw IOException("The download ended before the file was complete.")
+            }
+            requests.checkActive()
+            if ((destination == Destination.Downloads) && (Build.VERSION.SDK_INT >= 29)) {
+                val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                if (resolver.update(uri, values, null, null) != 1) throw IOException("Could not finish saving the file.")
+            }
+            committed = true
+        } finally {
+            if (!committed) {
+                if (destination is Destination.Folder) DocumentsContract.deleteDocument(resolver, uri)
+                else resolver.delete(uri, null, null)
+            }
+        }
+    }
+}
+
+internal fun availableName(name: String, existing: Set<String>): String {
+    if (name !in existing) return name
+    val extension = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+    val stem = name.take(extension)
+    val suffix = name.drop(extension)
+    var number = 1
+    while ("$stem ($number)$suffix" in existing) number++
+    return "$stem ($number)$suffix"
+}
