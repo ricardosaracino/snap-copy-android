@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "cc.snapcopy.app",
+      "sha256_cert_fingerprints": [
+        "7D:92:E9:98:DC:8D:8D:08:68:08:0E:FC:45:C3:1C:66:8B:DD:27:07:94:32:A2:A3:9F:2A:CF:6E:70:05:D2:C2"
+      ]
+    }
+  }
+]
