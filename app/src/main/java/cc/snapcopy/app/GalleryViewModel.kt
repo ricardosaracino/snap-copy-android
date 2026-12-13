@@ -98,6 +98,21 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
         mutable.update { it.copy(preparing = true, launchPicker = true) }
     }
 
+    fun useDownloads(atRoot: Boolean) {
+        if (mutable.value.locked) return
+        mutable.update { it.copy(preparing = true, notice = null) }
+        viewModelScope.launch {
+            try {
+                folders.rememberDownloads(atRoot)
+                finished()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                finished(error.message ?: "Couldn’t use this folder.")
+            }
+        }
+    }
+
     fun pickerLaunched() { mutable.update { it.copy(launchPicker = false) } }
 
     fun folderPicked(uri: String?) {

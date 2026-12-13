@@ -23,11 +23,13 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
 
     override val current: Destination?
         get() = preferences.getString("tree", null)?.let { Destination.Folder(it) }
-            ?: if (Build.VERSION.SDK_INT >= 29) Destination.Downloads else null
+            ?: if (Build.VERSION.SDK_INT >= 29) {
+                if (preferences.getBoolean("downloadRoot", false)) Destination.DownloadRoot else Destination.Downloads
+            } else null
 
     override suspend fun writable(destination: Destination): Boolean = withContext(Dispatchers.IO) {
         when (destination) {
-            Destination.Downloads -> Build.VERSION.SDK_INT >= 29
+            Destination.Downloads, Destination.DownloadRoot -> Build.VERSION.SDK_INT >= 29
             is Destination.Folder -> runCatching { writableTree(destination.uri.toUri()) }.getOrDefault(defaultValue = false)
         }
     }
@@ -70,6 +72,14 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
         Destination.Folder(uri)
     }
 
+    override suspend fun rememberDownloads(atRoot: Boolean) = withContext(Dispatchers.IO) {
+        val previous = (current as? Destination.Folder)?.uri
+        @Suppress("UseKtx")
+        val stored = preferences.edit().remove("tree").putBoolean("downloadRoot", atRoot).commit()
+        if (!stored) throw IOException("Could not remember the selected folder.")
+        if (previous != null) releaseGrant(previous.toUri())
+    }
+
     private fun createDocument(tree: Uri, name: String, mime: String): Uri {
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         val names = resolver.query(children, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
@@ -93,12 +103,13 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
             ?: "application/octet-stream"
         val uri = when (destination) {
             is Destination.Folder -> createDocument(destination.uri.toUri(), name, mime)
-            Destination.Downloads -> {
+            Destination.Downloads, Destination.DownloadRoot -> {
                 if (Build.VERSION.SDK_INT < 29) throw IOException("Choose a folder before saving on this device.")
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, name)
                     put(MediaStore.Downloads.MIME_TYPE, mime)
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Snap Copy/")
+                    val subdirectory = if (destination == Destination.DownloadRoot) "" else "Snap Copy/"
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$subdirectory")
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 resolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
@@ -123,7 +134,7 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
                 if ((length != null) && (bytes != length)) throw IOException("The download ended before the file was complete.")
             }
             requests.checkActive()
-            if ((destination == Destination.Downloads) && (Build.VERSION.SDK_INT >= 29)) {
+            if (destination !is Destination.Folder && Build.VERSION.SDK_INT >= 29) {
                 val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
                 if (resolver.update(uri, values, null, null) != 1) throw IOException("Could not finish saving the file.")
             }

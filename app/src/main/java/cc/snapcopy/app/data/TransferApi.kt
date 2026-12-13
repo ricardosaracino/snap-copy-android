@@ -81,7 +81,7 @@ class TransferApi(
 
     private fun previewUrl(path: String?): String? {
         if (path.isNullOrBlank() || path.startsWith("//")) return null
-        val url = base.resolve(path.removePrefix("/")) ?: return null
+        val url = base.resolve(if (path.startsWith(base.encodedPath)) path else path.removePrefix("/")) ?: return null
         return url.takeIf {
             (it.scheme == base.scheme) && (it.host == base.host) && (it.port == base.port) &&
                 it.encodedPath.startsWith(base.encodedPath)
@@ -97,7 +97,7 @@ class TransferApi(
                 TransferFile(
                     file.getString("encFilename"), file.getString("filename"),
                     file.optLong("size", -1).takeIf { it >= 0 },
-                    previewUrl(if (file.isNull("thumbnailUrl")) null else file.getString("thumbnailUrl")),
+                    previewUrl(file.opt("thumbnailLargeUrl") as? String),
                 )
             }
         }

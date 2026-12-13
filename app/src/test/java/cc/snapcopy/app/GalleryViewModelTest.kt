@@ -46,6 +46,7 @@ class GalleryViewModelTest {
     private val folders = object : FolderAccess {
         override val current get() = Destination.Folder(directory)
         override suspend fun writable(destination: Destination) = available
+        override suspend fun rememberDownloads(atRoot: Boolean) = Unit
         override suspend fun remember(uri: String): Destination.Folder {
             directory = uri
             available = true

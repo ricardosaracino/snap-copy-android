@@ -110,7 +110,7 @@ class ContractTest {
 
     @Test fun realHttpPathsAndOriginalBytes() = runBlocking {
         MockWebServer().use { server ->
-            val listing = """{"files":[{"encFilename":"ZmlsZQ","filename":"file","size":3,"thumbnailUrl":"/thumbnail/a%2Fb/ZmlsZQ"}]}"""
+            val listing = """{"files":[{"encFilename":"ZmlsZQ","filename":"file","size":3,"thumbnailUrl":"/thumbnail/a%2Fb/ZmlsZQ","thumbnailLargeUrl":"/api/thumbnail-large/a%2Fb/ZmlsZQ"},{"encFilename":"old","filename":"old","thumbnailUrl":"/thumbnail/old"}]}"""
             val original = byteArrayOf(0, 12, -1)
             server.enqueue(MockResponse.Builder().body(listing).build())
             server.enqueue(
@@ -129,8 +129,9 @@ class ContractTest {
                 base = base,
             )
             val requests = TransferRequests()
-            val item = api.list("a/b %", requests).single()
-            assertEquals("${base}thumbnail/a%2Fb/ZmlsZQ", item.thumbnailUrl)
+            val (item, legacyOnly) = api.list("a/b %", requests)
+            assertEquals("${base}thumbnail-large/a%2Fb/ZmlsZQ", item.thumbnailUrl)
+            assertNull(legacyOnly.thumbnailUrl)
             api.save("a/b %", item, Destination.Downloads, requests) { _, _ -> }
             assertEquals(2, server.requestCount)
             assertEquals("/api/download/a%2Fb%20%25", server.takeRequest().target)

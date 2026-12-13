@@ -44,6 +44,7 @@ fun outputFilename(disposition: String?, listedName: String): String {
 
 sealed interface Destination {
     data object Downloads : Destination
+    data object DownloadRoot : Destination
     data class Folder(val uri: String) : Destination
 }
 
@@ -51,4 +52,5 @@ interface FolderAccess {
     val current: Destination?
     suspend fun writable(destination: Destination): Boolean
     suspend fun remember(uri: String): Destination.Folder
+    suspend fun rememberDownloads(atRoot: Boolean)
 }

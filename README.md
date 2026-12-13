@@ -4,7 +4,7 @@ Snap Copy opens a transfer from the QR code on [snapcopy.cc](https://snapcopy.cc
 
 ## Receiving files
 
-All files start selected. Tap a tile to change the selection, then tap **Download**. On Android 10 and newer, files go to **Downloads / Snap Copy** by default. On Android 8 and 9, choose a folder on the first download. **Folder** opens the system directory picker. Snap Copy remembers the chosen folder while its write grant is valid.
+All files start selected. Tap a tile to change the selection, then tap **Download**. On Android 10 and newer, files go to **Downloads / Snap Copy** by default. On Android 8 and 9, choose a folder on the first download. Use **Folder → Internal storage / Download** on Android 10 and newer to save directly to `Download/`. Use **Browse folders** to select another location. On Android 8 and 9, **Folder** opens the system picker, where you can select `Download/` directly. Snap Copy remembers the destination.
 
 The header shows the first image with a working preview in the transfer’s original order, even when the first file is a document. If the transfer is empty or all previews are unavailable, the header shows the bundled Snap Copy artwork. Wide photos fill a row and narrower photos share the available width. Every tile displays its filename. A file can still be saved if its preview is unavailable.
 

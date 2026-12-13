@@ -73,6 +73,7 @@ class LifecycleDeviceTest {
             override val current = Destination.Folder("test")
             override suspend fun writable(destination: Destination) = true
             override suspend fun remember(uri: String) = Destination.Folder(uri)
+            override suspend fun rememberDownloads(atRoot: Boolean) = Unit
         }
         val factory = viewModelFactory { initializer { GalleryViewModel(api, folders) } }
         lateinit var original: GalleryViewModel
