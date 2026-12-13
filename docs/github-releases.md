@@ -26,8 +26,8 @@ Plain `:app:assembleRelease` still builds an unsigned APK. Upload the verified `
 ## Publish on GitHub
 
 1. Commit and push the release source, including the version in `app/build.gradle.kts`, to [snapcopy-android](https://github.com/ricardosaracino/snapcopy-android).
-2. Open [Create a new release](https://github.com/ricardosaracino/snapcopy-android/releases/new). Create tag `v1.0.1` at that commit and use title `Snap Copy 1.0.1`.
-3. Copy the [release notes](releases/v1.0.1.md) into the description.
+2. Open [Create a new release](https://github.com/ricardosaracino/snapcopy-android/releases/new). Create tag `v1.0.2` at that commit and use title `Snap Copy 1.0.2`.
+3. Copy the [release notes](releases/v1.0.2.md) into the description.
 4. Attach `releases/latest/download/snapcopy.apk` and `releases/latest/download/snapcopy.apk.sha256` from the project. GitHub uses their filenames, `snapcopy.apk` and `snapcopy.apk.sha256`, as the release asset names.
 5. Mark it as the latest release, leave the prerelease option unchecked, and publish.
 

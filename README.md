@@ -4,7 +4,7 @@ Snap Copy opens a transfer from the QR code on [snapcopy.cc](https://snapcopy.cc
 
 ## Receiving files
 
-All files start selected. Tap a tile to change the selection, then tap **Download**. On Android 10 and newer, files go to **Downloads / Snap Copy** by default. On Android 8 and 9, choose a folder on the first download. Use **Folder → Internal storage / Download** on Android 10 and newer to save directly to `Download/`. Use **Browse folders** to select another location. On Android 8 and 9, **Folder** opens the system picker, where you can select `Download/` directly. Snap Copy remembers the destination.
+All files start selected. Tap a tile to change the selection, then tap **Download**. On Android 10 and newer, files go to **Downloads / Snap Copy** by default. On Android 8 and 9, choose a folder on the first download. Use **Folder → Downloads** on Android 10 and newer to save directly to `Download/`. Use **Browse folders** to select another location. On Android 8 and 9, **Folder** opens the system picker, where you can select `Download/` directly. Snap Copy remembers the destination.
 
 The header shows the first image with a working preview in the transfer’s original order, even when the first file is a document. If the transfer is empty or all previews are unavailable, the header shows the bundled Snap Copy artwork. Wide photos fill a row and narrower photos share the available width. Every tile displays its filename. A file can still be saved if its preview is unavailable.
 
@@ -53,7 +53,7 @@ The production API base is `https://snapcopy.cc/api/`. The API returns display n
 
 Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1` with `JAVA_HOME` set to JDK 21. It builds, checks, signs, and verifies [releases/latest/download/snapcopy.apk](releases/latest/download/snapcopy.apk) using the local release key. A [SHA-256 checksum](releases/latest/download/snapcopy.apk.sha256) is written alongside the APK.
 
-See [GitHub release instructions](docs/github-releases.md) for signing setup, publishing `v1.0.1`, and the permanent **Download for Android** link to use on the website. Keep the asset name `snapcopy.apk` for every release.
+See [GitHub release instructions](docs/github-releases.md) for signing setup, publishing `v1.0.2`, and the permanent **Download for Android** link to use on the website. Keep the asset name `snapcopy.apk` for every release.
 
 ## Play release and verified links
 

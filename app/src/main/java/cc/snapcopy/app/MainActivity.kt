@@ -10,15 +10,24 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.activity.viewModels
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
@@ -76,23 +85,21 @@ class MainActivity : ComponentActivity() {
                         title = { Text("Save location") },
                         text = {
                             Column {
-                                TextButton(onClick = {
-                                    showFolders = false
-                                    model.useDownloads(atRoot = true)
-                                }) { Text("Internal storage / Download") }
-                                TextButton(onClick = {
+                                FolderOption(R.drawable.ic_folder, "Snap Copy", "Download / Snap Copy") {
                                     showFolders = false
                                     model.useDownloads(atRoot = false)
-                                }) { Text("Download / Snap Copy (default)") }
+                                }
+                                FolderOption(R.drawable.ic_download, "Downloads", "Internal storage / Download") {
+                                    showFolders = false
+                                    model.useDownloads(atRoot = true)
+                                }
+                                FolderOption(R.drawable.ic_folder, "Browse folders", "Choose another location") {
+                                    showFolders = false
+                                    model.folder()
+                                }
                             }
                         },
                         confirmButton = {
-                            TextButton(onClick = {
-                                showFolders = false
-                                model.folder()
-                            }) { Text("Browse folders") }
-                        },
-                        dismissButton = {
                             TextButton(onClick = { showFolders = false }) { Text("Cancel") }
                         },
                     )
@@ -109,5 +116,17 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(intent: Intent) {
         if (intent.action == Intent.ACTION_VIEW) transferId(intent.dataString)?.let(model::open)
+    }
+}
+
+@Composable
+private fun FolderOption(icon: Int, title: String, description: String, onClick: () -> Unit) {
+    ListItem(
+        supportingContent = { Text(description) },
+        leadingContent = { Icon(painterResource(icon), contentDescription = null) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Text(title)
     }
 }
