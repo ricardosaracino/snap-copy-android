@@ -6,3 +6,6 @@ local.properties
 *.iml
 *.jks
 *.keystore
+*.p12
+*.dpapi
+/.signing/

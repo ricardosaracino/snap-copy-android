@@ -49,6 +49,12 @@ adb shell am start -W -a android.intent.action.VIEW -d "https://snapcopy.cc/down
 
 The production API base is `https://snapcopy.cc/api/`. The API returns display names, original-file tokens, byte sizes, and optional preview URLs. Previews retain the API path prefix and are displayed without persistent caching. Downloads stream the original response into a newly created document. The client honors Unicode attachment names and preserves files already at the destination. [API contract](https://github.com/ricardosaracino/snap-copy-api/blob/main/openapi.yaml)
 
+## GitHub release APK
+
+Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1` with `JAVA_HOME` set to JDK 21. It builds, checks, signs, and verifies [releases/latest/snapcopy.apk](releases/latest/snapcopy.apk) using the local release key. A [SHA-256 checksum](releases/latest/snapcopy.apk.sha256) is written alongside the APK.
+
+See [GitHub release instructions](docs/github-releases.md) for signing setup, publishing `v1.0.0`, and the permanent **Download for Android** link to use on the website. Keep the asset name `snapcopy.apk` for every release.
+
 ## Play release and verified links
 
 1. Set the release version and increment `versionCode` for each Play upload. Run `.\gradlew.bat :app:bundleRelease` to build the optimized bundle at `app/build/outputs/bundle/release/app-release.aab`.
