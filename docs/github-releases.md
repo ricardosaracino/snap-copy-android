@@ -12,10 +12,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 
 The script builds the optimized release, runs release lint and JVM tests, aligns the APK, signs it, and verifies both its signature and its certificate against `assetlinks.json`. It writes these files only after verification succeeds:
 
-- `releases/latest/snapcopy.apk`
-- `releases/latest/snapcopy.apk.sha256`
+- `releases/latest/download/snapcopy.apk`
+- `releases/latest/download/snapcopy.apk.sha256`
 
-These paths are relative to the repository root. Each successful build replaces the files in `releases/latest/`. Gradle's intermediate APK and metadata remain under `app/build/outputs/apk/release/`.
+These paths are relative to the repository root. Each successful build replaces the files in `releases/latest/download/`. Gradle's intermediate APK and metadata remain under `app/build/outputs/apk/release/`.
 
 The default signing files are `.signing/snapcopy-release.p12` and `.signing/release-password.dpapi`, with key alias `snapcopy-release`. The password file is encrypted for the Windows account that created it. These files are ignored by Git. Back up the release keystore and its password securely; future updates must use the same signing key.
 
@@ -26,16 +26,16 @@ Plain `:app:assembleRelease` still builds an unsigned APK. Upload the verified `
 ## Publish on GitHub
 
 1. Commit and push the release source, including the version in `app/build.gradle.kts`, to [snapcopy-android](https://github.com/ricardosaracino/snapcopy-android).
-2. Open [Create a new release](https://github.com/ricardosaracino/snapcopy-android/releases/new). Create tag `v1.0.0` at that commit and use title `Snap Copy 1.0.0`.
-3. Copy the [release notes](releases/v1.0.0.md) into the description.
-4. Attach `releases/latest/snapcopy.apk` and `releases/latest/snapcopy.apk.sha256` from the project. GitHub uses their filenames, `snapcopy.apk` and `snapcopy.apk.sha256`, as the release asset names.
+2. Open [Create a new release](https://github.com/ricardosaracino/snapcopy-android/releases/new). Create tag `v1.0.1` at that commit and use title `Snap Copy 1.0.1`.
+3. Copy the [release notes](releases/v1.0.1.md) into the description.
+4. Attach `releases/latest/download/snapcopy.apk` and `releases/latest/download/snapcopy.apk.sha256` from the project. GitHub uses their filenames, `snapcopy.apk` and `snapcopy.apk.sha256`, as the release asset names.
 5. Mark it as the latest release, leave the prerelease option unchecked, and publish.
 
 For every subsequent release, increase `versionCode`, update `versionName`, rebuild with the same key, and publish a matching version tag. Keep the APK filename exactly `snapcopy.apk`.
 
 ## Website download link
 
-The local project file is `releases/latest/snapcopy.apk`. GitHub's release asset route requires the additional `/download/` segment: `https://github.com/ricardosaracino/snapcopy-android/releases/latest/snapcopy.apk` is not a direct asset download URL. After you upload the APK and publish the release, use this permanent link:
+Once the GitHub release is published, use the permanent download link below.
 
 [Download for Android](https://github.com/ricardosaracino/snapcopy-android/releases/latest/download/snapcopy.apk)
 

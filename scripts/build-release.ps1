@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $projectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $buildDirectory = Join-Path $projectRoot 'app/build/outputs/apk/release'
-$releaseDirectory = Join-Path $projectRoot 'releases/latest'
+$releaseDirectory = Join-Path $projectRoot 'releases/latest/download'
 if (-not $KeystorePath) { $KeystorePath = Join-Path $projectRoot '.signing/snapcopy-release.p12' }
 if (-not $PasswordFile) { $PasswordFile = Join-Path $projectRoot '.signing/release-password.dpapi' }
 

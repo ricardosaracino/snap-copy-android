@@ -51,9 +51,9 @@ The production API base is `https://snapcopy.cc/api/`. The API returns display n
 
 ## GitHub release APK
 
-Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1` with `JAVA_HOME` set to JDK 21. It builds, checks, signs, and verifies [releases/latest/snapcopy.apk](releases/latest/snapcopy.apk) using the local release key. A [SHA-256 checksum](releases/latest/snapcopy.apk.sha256) is written alongside the APK.
+Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1` with `JAVA_HOME` set to JDK 21. It builds, checks, signs, and verifies [releases/latest/download/snapcopy.apk](releases/latest/download/snapcopy.apk) using the local release key. A [SHA-256 checksum](releases/latest/download/snapcopy.apk.sha256) is written alongside the APK.
 
-See [GitHub release instructions](docs/github-releases.md) for signing setup, publishing `v1.0.0`, and the permanent **Download for Android** link to use on the website. Keep the asset name `snapcopy.apk` for every release.
+See [GitHub release instructions](docs/github-releases.md) for signing setup, publishing `v1.0.1`, and the permanent **Download for Android** link to use on the website. Keep the asset name `snapcopy.apk` for every release.
 
 ## Play release and verified links
 
