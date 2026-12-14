@@ -95,7 +95,7 @@ class GalleryDeviceTest {
                 id = "batch",
                 files = listOf(doc),
                 selected = setOf("d"),
-                progress = BatchProgress(1, fraction = .5f),
+                progress = BatchProgress(fraction = .5f),
             ),
         )
         var cancelled = false

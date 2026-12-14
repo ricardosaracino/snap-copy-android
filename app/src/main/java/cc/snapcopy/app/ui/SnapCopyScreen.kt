@@ -124,6 +124,11 @@ private fun PillAction(icon: Int, label: String, enabled: Boolean, action: () ->
     }
 }
 
+internal fun saveSummary(saved: Int, failed: Int, ignored: Int): String {
+    val noun = if (saved == 1) "file" else "files"
+    return "$saved $noun saved · $failed failed · $ignored ignored"
+}
+
 @Composable
 private fun ProgressDialog(progress: BatchProgress, cancel: () -> Unit) {
     Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)) {
@@ -134,7 +139,7 @@ private fun ProgressDialog(progress: BatchProgress, cancel: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "${progress.saved} of ${progress.count} files saved · ${progress.failed} failed",
+                        saveSummary(progress.saved, progress.failed, progress.ignored),
                         modifier = Modifier.weight(1f),
                         color = Muted,
                         fontSize = 14.sp,

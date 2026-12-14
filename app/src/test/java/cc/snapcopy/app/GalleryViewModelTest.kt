@@ -84,6 +84,7 @@ class GalleryViewModelTest {
         model.download()
         dispatcher.scheduler.runCurrent()
         assertEquals(1, model.state.value.progress?.saved)
+        assertEquals(1, model.state.value.progress?.ignored)
         assertEquals(setOf("a","b","c"), model.state.value.selected)
         assertTrue(model.state.value.results.isEmpty())
         model.toggle("c")
@@ -95,6 +96,7 @@ class GalleryViewModelTest {
         dispatcher.scheduler.advanceUntilIdle()
         assertEquals(mapOf("a" to SaveResult.Saved), model.state.value.results)
         assertEquals(setOf("b","c"), model.state.value.selected)
+        assertEquals(1, model.state.value.ignoredCount)
         assertEquals(listOf("a","b"), attempts)
         assertFalse(model.state.value.locked)
     }

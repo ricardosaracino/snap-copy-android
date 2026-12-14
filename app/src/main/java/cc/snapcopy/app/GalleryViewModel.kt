@@ -19,7 +19,7 @@ sealed interface SaveResult {
 }
 
 data class BatchProgress(
-    val count: Int, val saved: Int = 0, val failed: Int = 0,
+    val saved: Int = 0, val failed: Int = 0, val ignored: Int = 0,
     val fraction: Float?, val cancelling: Boolean = false,
 )
 
@@ -37,6 +37,7 @@ data class GalleryState(
 ) {
     val locked get() = preparing || (progress != null)
     val hasFailures get() = results.values.any { it is SaveResult.Failed }
+    val ignoredCount get() = files.count { (encFilename) -> encFilename !in selected && encFilename !in results }
 }
 
 class GalleryViewModel(private val api: Transfers, private val folders: FolderAccess) : ViewModel() {
@@ -168,7 +169,7 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
                 preparing = false,
                 selected = it.selected + keys,
                 results = it.results - keys,
-                progress = BatchProgress(files.size, fraction = if (reliable) 0f else null),
+                progress = BatchProgress(ignored = it.ignoredCount, fraction = if (reliable) 0f else null),
             )
         }
         try {

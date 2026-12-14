@@ -145,7 +145,7 @@ private fun Cover(
     val counts = if (state.files.isEmpty()) "0 files" else if (state.results.isEmpty()) {
         val noun = if (state.files.size == 1) "file" else "files"
         "${state.files.size} $noun · ${state.selected.size} selected"
-    } else "$saved saved · $failed failed"
+    } else saveSummary(saved, failed, state.ignoredCount)
     Box(Modifier.fillMaxWidth().height(height).background(Color(0xFF09090B))) {
         if (file != null) key(file.encFilename) {
             Preview(file, Modifier.fillMaxSize().testTag("cover-${file.encFilename}"), onAspect)
