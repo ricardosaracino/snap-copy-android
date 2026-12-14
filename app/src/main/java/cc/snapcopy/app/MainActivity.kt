@@ -29,95 +29,152 @@ import cc.snapcopy.app.ui.SnapCopyScreen
 import cc.snapcopy.app.ui.SnapCopyTheme
 
 class MainActivity : ComponentActivity() {
-    private val model by viewModels<GalleryViewModel> {
-        viewModelFactory {
-            initializer {
-                val storage = AndroidStorage(applicationContext)
-                GalleryViewModel(TransferApi(storage), storage)
-            }
+
+  private val model by
+    viewModels<GalleryViewModel> {
+
+      viewModelFactory {
+
+        initializer {
+
+          val storage = AndroidStorage(applicationContext)
+
+          GalleryViewModel(TransferApi(storage), storage)
         }
+      }
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-        )
-        if (model.state.value.id == null) {
-            val restored = savedInstanceState?.getString("transferId")
-            if (restored != null) model.open(restored) else handle(intent)
-        }
-        setContent {
-            SnapCopyTheme {
-                val state by model.state.collectAsStateWithLifecycle()
-                var scanOpen by rememberSaveable { mutableStateOf(false) }
-                val camera = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
-                    scanOpen = false
-                    if (result.resultCode == RESULT_OK) {
-                        result.data?.getStringExtra(SCANNED_TRANSFER_ID)?.let(model::open)
-                    }
-                }
-                var showFolders by rememberSaveable { mutableStateOf(false) }
-                val picker = rememberLauncherForActivityResult(OpenDocumentTree()) { uri -> model.folderPicked(uri?.toString()) }
-                LaunchedEffect(state.launchPicker) {
-                    if (state.launchPicker) {
-                        model.pickerLaunched()
-                        try {
-                            picker.launch((model.currentDestination as? Destination.Folder)?.uri?.toUri())
-                        } catch (_: ActivityNotFoundException) {
-                            model.pickerUnavailable()
-                        } catch (_: SecurityException) {
-                            model.pickerUnavailable()
-                        }
-                    }
-                }
-                SnapCopyScreen(
-                    state = state,
-                    onBack = { if (!model.state.value.locked) finish() },
-                    onToggle = model::toggle,
-                    onDownload = model::download,
-                    onFolder = {
-                        if (model.currentDestination == null) model.folder() else showFolders = true
-                    },
-                    onScan = {
-                        if (!scanOpen && !model.state.value.locked) {
-                            scanOpen = true
-                            camera.launch(Intent(this, QrCameraActivity::class.java))
-                        }
-                    },
-                    scanBusy = scanOpen,
-                    onCancel = model::cancel,
-                    onRetryList = model::reload,
-                    onFailure = model::showFailure,
-                    onDismissNotice = model::dismissNotice,
-                )
-                if (showFolders) {
-                    model.currentDestination?.let { current ->
-                        SaveLocationDialog(
-                            current = current,
-                            onDismiss = { showFolders = false },
-                            onDownloads = { model.useDownloads(atRoot = true) },
-                            onBrowse = model::folder,
-                        )
-                    }
-                }
-            }
-        }
-    }
+  override fun onCreate(savedInstanceState: Bundle?) {
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putString("transferId", model.state.value.id)
-        super.onSaveInstanceState(outState)
-    }
+    super.onCreate(savedInstanceState)
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
+    enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+      navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+    )
+
+    if (model.state.value.id == null) {
+      val restored = savedInstanceState?.getString("transferId")
+
+      if (restored != null) {
+        model.open(restored)
+      } else {
         handle(intent)
+      }
     }
 
-    private fun handle(intent: Intent) {
-        if (intent.action == Intent.ACTION_VIEW) transferId(intent.dataString)?.let(model::open)
+    setContent {
+
+      SnapCopyTheme {
+
+        val state by model.state.collectAsStateWithLifecycle()
+
+        var scanOpen by rememberSaveable { mutableStateOf(false) }
+
+        val camera =
+          rememberLauncherForActivityResult(StartActivityForResult()) { result ->
+
+            scanOpen = false
+
+            if (result.resultCode == RESULT_OK) {
+              result.data?.getStringExtra(SCANNED_TRANSFER_ID)?.let(model::open)
+            }
+          }
+
+        var showFolders by rememberSaveable { mutableStateOf(false) }
+
+        val picker =
+          rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
+
+            model.folderPicked(uri?.toString())
+          }
+
+        LaunchedEffect(state.launchPicker) {
+
+          if (state.launchPicker) {
+            model.pickerLaunched()
+
+            try {
+
+              picker.launch((model.currentDestination as? Destination.Folder)?.uri?.toUri())
+
+            } catch (_: ActivityNotFoundException) {
+
+              model.pickerUnavailable()
+            } catch (_: SecurityException) {
+
+              model.pickerUnavailable()
+            }
+          }
+        }
+
+        SnapCopyScreen(
+          state = state,
+          onBack = {
+
+            if (!model.state.value.locked) {
+              finish()
+            }
+          },
+          onToggle = model::toggle,
+          onDownload = model::download,
+          onFolder = {
+
+            if (model.currentDestination == null) {
+              model.folder()
+            } else {
+              showFolders = true
+            }
+          },
+          onScan = {
+
+            if (!scanOpen && !model.state.value.locked) {
+              scanOpen = true
+              camera.launch(Intent(this, QrCameraActivity::class.java))
+            }
+          },
+          scanBusy = scanOpen,
+          onCancel = model::cancel,
+          onRetryList = model::reload,
+          onFailure = model::showFailure,
+          onDismissNotice = model::dismissNotice,
+        )
+
+        if (showFolders) {
+          model.currentDestination?.let { current ->
+
+            SaveLocationDialog(
+              current = current,
+              onDismiss = { showFolders = false },
+              onDownloads = { model.useDownloads(atRoot = true) },
+              onBrowse = model::folder,
+            )
+          }
+        }
+      }
     }
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+
+    outState.putString("transferId", model.state.value.id)
+
+    super.onSaveInstanceState(outState)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+
+    super.onNewIntent(intent)
+
+    setIntent(intent)
+
+    handle(intent)
+  }
+
+  private fun handle(intent: Intent) {
+
+    if (intent.action == Intent.ACTION_VIEW) {
+      transferId(intent.dataString)?.let(model::open)
+    }
+  }
 }

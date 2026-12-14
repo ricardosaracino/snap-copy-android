@@ -19,49 +19,64 @@ import coil3.compose.LocalAsyncImagePreviewHandler
 @Preview(name = "Transfer gallery", widthDp = 393, heightDp = 800)
 @Composable
 private fun TransferGalleryPreview() {
-    val context = LocalContext.current
-    val files = remember(context) {
-        fun photo(name: String, resource: Int) = TransferFile(
-            encFilename = resource.toString(),
-            filename = "$name.jpg",
-            size = null,
-            thumbnailUrl = "android.resource://${context.packageName}/$resource",
+
+  val context = LocalContext.current
+
+  val files =
+    remember(context) {
+
+      fun photo(name: String, resource: Int) =
+        TransferFile(
+          encFilename = resource.toString(),
+          filename = "$name.jpg",
+          size = null,
+          thumbnailUrl = "android.resource://${context.packageName}/$resource",
         )
-        listOf(
-            photo("Cathedral facade", R.drawable.preview_cathedral_facade),
-            TransferFile("visit-notes", "Visit notes.txt", 248, null),
-            photo("Cathedral interior", R.drawable.preview_cathedral_interior),
-            TransferFile("photo-locations", "Photo locations.txt", 376, null),
-            photo("Bronze relief", R.drawable.preview_cathedral_relief),
-            photo("Cathedral rooftop", R.drawable.preview_cathedral_rooftop),
-            photo("Stone statue", R.drawable.preview_cathedral_statue),
-        )
-    }
-    val resources = LocalResources.current
-    val imageHandler = remember(resources) {
-        AsyncImagePreviewHandler { request ->
-            val resource = request.data.toString().substringAfterLast('/').toInt()
-            BitmapFactory.decodeResource(resources, resource).asImage()
-        }
+
+      listOf(
+        photo("Cathedral facade", R.drawable.preview_cathedral_facade),
+        TransferFile("visit-notes", "Visit notes.txt", 248, null),
+        photo("Cathedral interior", R.drawable.preview_cathedral_interior),
+        TransferFile("photo-locations", "Photo locations.txt", 376, null),
+        photo("Bronze relief", R.drawable.preview_cathedral_relief),
+        photo("Cathedral rooftop", R.drawable.preview_cathedral_rooftop),
+        photo("Stone statue", R.drawable.preview_cathedral_statue),
+      )
     }
 
-    CompositionLocalProvider(LocalAsyncImagePreviewHandler provides imageHandler) {
-        SnapCopyTheme {
-            SnapCopyScreen(
-                state = GalleryState(
-                    id = "preview",
-                    files = files,
-                    selected = files.asSequence().take(3).map(TransferFile::encFilename).toSet(),
-                ),
-                onBack = {},
-                onToggle = {},
-                onDownload = {},
-                onFolder = {},
-                onScan = {},
-                onCancel = {},
-                onRetryList = {},
-                onFailure = {},
-            ) {}
-        }
+  val resources = LocalResources.current
+
+  val imageHandler =
+    remember(resources) {
+
+      AsyncImagePreviewHandler { request ->
+
+        val resource = request.data.toString().substringAfterLast('/').toInt()
+
+        BitmapFactory.decodeResource(resources, resource).asImage()
+      }
     }
+
+  CompositionLocalProvider(LocalAsyncImagePreviewHandler provides imageHandler) {
+
+    SnapCopyTheme {
+
+      SnapCopyScreen(
+        state =
+          GalleryState(
+            id = "preview",
+            files = files,
+            selected = files.asSequence().take(3).map(TransferFile::encFilename).toSet(),
+          ),
+        onBack = {},
+        onToggle = {},
+        onDownload = {},
+        onFolder = {},
+        onScan = {},
+        onCancel = {},
+        onRetryList = {},
+        onFailure = {},
+      ) {}
+    }
+  }
 }

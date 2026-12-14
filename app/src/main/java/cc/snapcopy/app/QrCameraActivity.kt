@@ -38,125 +38,213 @@ import kotlin.time.Duration.Companion.milliseconds
 internal const val SCANNED_TRANSFER_ID = "cc.snapcopy.app.SCANNED_TRANSFER_ID"
 
 class QrCameraActivity : ComponentActivity() {
-    private var cameraAllowed by mutableStateOf(false)
-    private var permissionRequested by mutableStateOf(false)
-    private var showRationale by mutableStateOf(false)
-    private val permission = registerForActivityResult(RequestPermission()) {
-        updateCameraPermission()
+
+  private var cameraAllowed by mutableStateOf(false)
+
+  private var permissionRequested by mutableStateOf(false)
+
+  private var showRationale by mutableStateOf(false)
+
+  private val permission =
+    registerForActivityResult(RequestPermission()) {
+
+      updateCameraPermission()
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
-        updateCameraPermission()
-        permissionRequested = savedInstanceState?.getBoolean("permissionRequested") == true
+  override fun onCreate(savedInstanceState: Bundle?) {
 
-        setContent {
-            SnapCopyTheme {
-                var invalidCode by rememberSaveable { mutableStateOf(false) }
-                var cameraError by remember { mutableStateOf(false) }
-                LaunchedEffect(invalidCode) {
+    super.onCreate(savedInstanceState)
+
+    enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+
+    updateCameraPermission()
+
+    permissionRequested = savedInstanceState?.getBoolean("permissionRequested") == true
+
+    setContent {
+
+      SnapCopyTheme {
+
+        var invalidCode by rememberSaveable { mutableStateOf(false) }
+        var cameraError by remember { mutableStateOf(false) }
+
+        LaunchedEffect(invalidCode) {
+
+          if (invalidCode) {
+            delay(2_500.milliseconds)
+            invalidCode = false
+          }
+        }
+
+        LaunchedEffect(Unit) {
+
+          if (!cameraAllowed && !permissionRequested && !showRationale) {
+            requestCamera()
+          }
+        }
+
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+
+          if (cameraAllowed && !cameraError) {
+            QrCameraPreview(
+              onCodes = codes@{ codes ->
+
+                  if (isFinishing) {
+                    return@codes
+                  }
+
+                  val id = codes.firstNotNullOfOrNull(::transferId)
+
+                  if (id == null) {
+                    invalidCode = true
+                  } else {
+                    setResult(RESULT_OK, Intent().putExtra(SCANNED_TRANSFER_ID, id))
+                    finish()
+                  }
+                },
+              onError = { cameraError = true },
+            )
+          }
+
+          Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+
+            Surface(
+              modifier = Modifier.align(Alignment.TopStart),
+              shape = CircleShape,
+              color = Color.Black.copy(alpha = .72f),
+            ) {
+
+              IconButton(onClick = ::finish) {
+
+                Icon(painterResource(R.drawable.ic_back), "Close scanner", tint = Color.White)
+              }
+            }
+
+            when {
+              !cameraAllowed -> {
+                val settings = permissionRequested && !showRationale
+
+                Column(
+                  Modifier.align(Alignment.Center),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+
+                  Text(
+                    "Allow camera access to scan Snap Copy QR codes.",
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                  )
+
+                  TextButton(
+                    onClick = {
+
+                      if (settings) {
+                        openCameraSettings()
+                      } else {
+                        requestCamera()
+                      }
+                    },
+                  ) {
+
+                    Text(
+                      if (settings) {
+                        "Open settings"
+                      } else {
+                        "Allow camera"
+                      },
+                    )
+                  }
+                }
+              }
+              cameraError ->
+                Column(
+                  Modifier.align(Alignment.Center),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+
+                  Text(
+                    "Couldn’t start the camera. Close any other app using it and try again.",
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                  )
+
+                  TextButton(onClick = { cameraError = false }) { Text("Try again") }
+                }
+              else ->
+                Surface(
+                  modifier = Modifier.align(Alignment.BottomCenter),
+                  shape = CircleShape,
+                  color = Color.Black.copy(alpha = .78f),
+                ) {
+
+                  Text(
                     if (invalidCode) {
-                        delay(2_500.milliseconds)
-                        invalidCode = false
-                    }
-                }
-                LaunchedEffect(Unit) {
-                    if (!cameraAllowed && !permissionRequested && !showRationale) requestCamera()
-                }
-                Box(Modifier.fillMaxSize().background(Color.Black)) {
-                    if (cameraAllowed && !cameraError) {
-                        QrCameraPreview(
-                            onCodes = codes@{ codes ->
-                                if (isFinishing) return@codes
-                                val id = codes.firstNotNullOfOrNull(::transferId)
-                                if (id == null) {
-                                    invalidCode = true
-                                } else {
-                                    setResult(RESULT_OK, Intent().putExtra(SCANNED_TRANSFER_ID, id))
-                                    finish()
-                                }
-                            },
-                            onError = { cameraError = true },
-                        )
-                    }
-                    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
-                        Surface(
-                            modifier = Modifier.align(Alignment.TopStart),
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = .72f),
-                        ) {
-                            IconButton(onClick = ::finish) {
-                                Icon(painterResource(R.drawable.ic_back), "Close scanner", tint = Color.White)
-                            }
-                        }
-                        when {
-                            !cameraAllowed -> {
-                                val settings = permissionRequested && !showRationale
-                                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("Allow camera access to scan Snap Copy QR codes.", color = Color.White, textAlign = TextAlign.Center)
-                                    TextButton(onClick = {
-                                        if (settings) {
-                                            openCameraSettings()
-                                        } else requestCamera()
-                                    }) { Text(if (settings) "Open settings" else "Allow camera") }
-                                }
-                            }
-                            cameraError -> Column(
-                                Modifier.align(Alignment.Center),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text("Couldn’t start the camera. Close any other app using it and try again.", color = Color.White, textAlign = TextAlign.Center)
-                                TextButton(onClick = { cameraError = false }) { Text("Try again") }
-                            }
-                            else -> Surface(
-                                modifier = Modifier.align(Alignment.BottomCenter),
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = .78f),
-                            ) {
-                                Text(
-                                    if (invalidCode) "That isn’t a Snap Copy QR code" else "Point at a Snap Copy QR code",
-                                    Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                                    color = Color.White,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                        }
-                    }
+                      "That isn’t a Snap Copy QR code"
+                    } else {
+                      "Point at a Snap Copy QR code"
+                    },
+                    Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                  )
                 }
             }
+          }
         }
+      }
+    }
+  }
+
+  override fun onResume() {
+
+    super.onResume()
+
+    updateCameraPermission()
+  }
+
+  private fun updateCameraPermission() {
+
+    cameraAllowed =
+      checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    showRationale = shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+
+    outState.putBoolean("permissionRequested", permissionRequested)
+
+    super.onSaveInstanceState(outState)
+  }
+
+  private fun openCameraSettings() {
+
+    try {
+
+      startActivity(
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()),
+      )
+
+      return
+
+    } catch (_: ActivityNotFoundException) {
+      // Some devices have no app settings activity.
+    } catch (_: SecurityException) {
+      // Settings access may be restricted on managed devices.
     }
 
-    override fun onResume() {
-        super.onResume()
-        updateCameraPermission()
-    }
+    Toast.makeText(
+        this,
+        "Allow camera access for Snap Copy in Android settings.",
+        Toast.LENGTH_LONG,
+      )
+      .show()
+  }
 
-    private fun updateCameraPermission() {
-        cameraAllowed = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        showRationale = shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
-    }
+  private fun requestCamera() {
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("permissionRequested", permissionRequested)
-        super.onSaveInstanceState(outState)
-    }
+    permissionRequested = true
 
-    private fun openCameraSettings() {
-        try {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
-            return
-        } catch (_: ActivityNotFoundException) {
-            // Some devices have no app settings activity.
-        } catch (_: SecurityException) {
-            // Settings access may be restricted on managed devices.
-        }
-        Toast.makeText(this, "Allow camera access for Snap Copy in Android settings.", Toast.LENGTH_LONG).show()
-    }
-
-    private fun requestCamera() {
-        permissionRequested = true
-        permission.launch(Manifest.permission.CAMERA)
-    }
+    permission.launch(Manifest.permission.CAMERA)
+  }
 }

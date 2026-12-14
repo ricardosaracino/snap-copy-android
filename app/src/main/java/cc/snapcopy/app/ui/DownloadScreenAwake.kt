@@ -23,72 +23,117 @@ import kotlin.time.Duration.Companion.seconds
 
 @Composable
 internal fun KeepDownloadScreenAwake() {
-    // Dialogs have their own window and receive input before the activity does.
-    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(window, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            keepDownloadScreenAwake(window)
-        }
+
+  // Dialogs have their own window and receive input before the activity does.
+  val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+
+  LaunchedEffect(window, lifecycle) {
+
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+
+      keepDownloadScreenAwake(window)
     }
+  }
 }
 
 internal suspend fun keepDownloadScreenAwake(window: Window): Nothing = coroutineScope {
-    val originalBrightness = window.attributes.screenBrightness
-    val alreadyKeptAwake = (window.attributes.flags and FLAG_KEEP_SCREEN_ON) != 0
-    val originalCallback = checkNotNull(window.callback)
-    var dimming: Job? = null
-    var touching = false
 
-    fun brightness(value: Float) {
-        if (window.attributes.screenBrightness != value) {
-            window.attributes = window.attributes.apply { screenBrightness = value }
-        }
+  val originalBrightness = window.attributes.screenBrightness
+
+  val alreadyKeptAwake = (window.attributes.flags and FLAG_KEEP_SCREEN_ON) != 0
+
+  val originalCallback = checkNotNull(window.callback)
+
+  var dimming: Job? = null
+  var touching = false
+
+  fun brightness(value: Float) {
+
+    if (window.attributes.screenBrightness != value) {
+      window.attributes = window.attributes.apply { screenBrightness = value }
     }
+  }
 
-    fun interacted() {
-        dimming?.cancel()
-        brightness(originalBrightness)
-        if (!touching) dimming = launch {
-            delay(30.seconds)
-            brightness(BRIGHTNESS_OVERRIDE_OFF)
-        }
+  fun interacted() {
+
+    dimming?.cancel()
+
+    brightness(originalBrightness)
+
+    if (!touching) {
+      dimming = launch {
+
+        delay(30.seconds)
+
+        brightness(BRIGHTNESS_OVERRIDE_OFF)
+      }
     }
+  }
 
-    val callback = object : Window.Callback by originalCallback {
-        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-            touching = when (event.actionMasked) {
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_OUTSIDE -> false
-                else -> true
-            }
-            interacted()
-            return originalCallback.dispatchTouchEvent(event)
-        }
+  val callback =
+    object : Window.Callback by originalCallback {
 
-        override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-            interacted()
-            return originalCallback.dispatchKeyEvent(event)
-        }
+      override fun dispatchTouchEvent(event: MotionEvent): Boolean {
 
-        override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-            interacted()
-            return originalCallback.dispatchGenericMotionEvent(event)
-        }
+        touching =
+          when (event.actionMasked) {
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL,
+            MotionEvent.ACTION_OUTSIDE -> false
+            else -> true
+          }
 
-        // Kotlin interface delegation does not forward Java default methods.
-        override fun onPointerCaptureChanged(hasCapture: Boolean) = originalCallback.onPointerCaptureChanged(hasCapture)
-        override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) =
-            originalCallback.onProvideKeyboardShortcuts(data, menu, deviceId)
-    }
-    try {
-        window.callback = callback
-        window.addFlags(FLAG_KEEP_SCREEN_ON)
         interacted()
-        awaitCancellation()
-    } finally {
-        dimming?.cancel()
-        if (window.callback === callback) window.callback = originalCallback
-        brightness(originalBrightness)
-        if (!alreadyKeptAwake) window.clearFlags(FLAG_KEEP_SCREEN_ON)
+
+        return originalCallback.dispatchTouchEvent(event)
+      }
+
+      override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+
+        interacted()
+
+        return originalCallback.dispatchKeyEvent(event)
+      }
+
+      override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+
+        interacted()
+
+        return originalCallback.dispatchGenericMotionEvent(event)
+      }
+
+      // Kotlin interface delegation does not forward Java default methods.
+      override fun onPointerCaptureChanged(hasCapture: Boolean) =
+        originalCallback.onPointerCaptureChanged(hasCapture)
+
+      override fun onProvideKeyboardShortcuts(
+        data: MutableList<KeyboardShortcutGroup>,
+        menu: Menu?,
+        deviceId: Int,
+      ) = originalCallback.onProvideKeyboardShortcuts(data, menu, deviceId)
     }
+
+  try {
+
+    window.callback = callback
+    window.addFlags(FLAG_KEEP_SCREEN_ON)
+    interacted()
+    awaitCancellation()
+
+  } finally {
+
+    dimming?.cancel()
+
+    if (window.callback === callback) {
+      window.callback = originalCallback
+    }
+
+    brightness(originalBrightness)
+
+    if (!alreadyKeptAwake) {
+      window.clearFlags(FLAG_KEEP_SCREEN_ON)
+    }
+  }
 }

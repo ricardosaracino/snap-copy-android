@@ -10,10 +10,10 @@ Snap Copy saves original files from [snapcopy.cc](https://snapcopy.cc/) to your 
 
 **Scan** and **Folder** are available before you open a transfer. **Download** appears only when a transfer contains files. Closing the scanner leaves your current transfer unchanged.
 
-| Android version | Default save location | Change the location |
-| --- | --- | --- |
-| Android 10 and newer | `Download/Snap Copy/` | Choose **Downloads** for `Download/` or **Browse folders** for another directory. Once you switch, the **Snap Copy** shortcut disappears. To return, use **Browse folders** to select `Download/Snap Copy/`. |
-| Android 8 and 9 | Choose a directory on the first download. | Tap **Folder** to choose a directory. Once you’ve chosen one, tap **Folder → Browse folders** to change it. |
+| Android version      | Default save location                     | Change the location                                                                                                                                                                                          |
+| -------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Android 10 and newer | `Download/Snap Copy/`                     | Choose **Downloads** for `Download/` or **Browse folders** for another directory. Once you switch, the **Snap Copy** shortcut disappears. To return, use **Browse folders** to select `Download/Snap Copy/`. |
+| Android 8 and 9      | Choose a directory on the first download. | Tap **Folder** to choose a directory. Once you’ve chosen one, tap **Folder → Browse folders** to change it.                                                                                                  |
 
 The bundled QR scanner works offline and accepts only Snap Copy transfer links. Loading a transfer and downloading files require a connection. If loading fails, reconnect and tap **Retry** or scan the same code again.
 
@@ -23,8 +23,8 @@ During a download, **Cancel** keeps completed files and removes partial output. 
 
 Keep the app open while downloading. The download dialog keeps the screen awake and dims it after 30 seconds without interaction. Touching the screen or using a key restores the previous brightness and restarts the timer. Finishing, cancelling, or leaving the app restores normal screen behavior.
 
-| Before download | After download |
-| --- | --- |
+| Before download                                                                                                            | After download                                                                                                                                    |
+| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | <img src="docs/screenshots/before-download.png" width="300" alt="Snap Copy gallery with six photos selected for download"> | <img src="docs/screenshots/after-download.png" width="300" alt="Snap Copy gallery scrolled down after saving all six photos, with zero failures"> |
 
 ## Development

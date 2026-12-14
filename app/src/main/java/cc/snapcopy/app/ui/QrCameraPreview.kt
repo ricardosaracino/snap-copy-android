@@ -31,89 +31,136 @@ import kotlinx.coroutines.asExecutor
 
 @Composable
 internal fun QrCameraPreview(onCodes: (List<String>) -> Unit, onError: () -> Unit) {
-    val context = LocalContext.current
-    val owner = LocalLifecycleOwner.current
-    val latestCodes by rememberUpdatedState(onCodes)
-    val latestError by rememberUpdatedState(onError)
-    val controller = remember(context) {
-        try {
-            LifecycleCameraController(context)
-        } catch (error: RuntimeException) {
-            Log.w("SnapCopyCamera", "Could not initialize camera", error)
-            null
-        }
-    }
-    if (controller == null) {
-        LaunchedEffect(Unit) { latestError() }
-        return
+
+  val context = LocalContext.current
+
+  val owner = LocalLifecycleOwner.current
+
+  val latestCodes by rememberUpdatedState(onCodes)
+
+  val latestError by rememberUpdatedState(onError)
+
+  val controller =
+    remember(context) {
+
+      try {
+
+        LifecycleCameraController(context)
+
+      } catch (error: RuntimeException) {
+
+        Log.w("SnapCopyCamera", "Could not initialize camera", error)
+        null
+      }
     }
 
-    AndroidView(
-        modifier = Modifier.fillMaxSize(),
-        factory = {
-            PreviewView(it).apply {
-                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                this.controller = controller
-            }
-        },
-        onRelease = { it.controller = null },
-    )
-    DisposableEffect(controller, owner) {
-        val executor = ContextCompat.getMainExecutor(context)
-        var scanner: BarcodeScanner? = null
-        var disposed = false
-        var cameraState: LiveData<CameraState>? = null
-        val observer = Observer<CameraState> { state ->
-            state.error?.let {
-                Log.w("SnapCopyCamera", "Camera error code: ${it.code}", it.cause)
-                latestError()
-            }
+  if (controller == null) {
+    LaunchedEffect(Unit) { latestError() }
+
+    return
+  }
+
+  AndroidView(
+    modifier = Modifier.fillMaxSize(),
+    factory = {
+
+      PreviewView(it).apply {
+
+        implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+
+        this.controller = controller
+      }
+    },
+    onRelease = { it.controller = null },
+  )
+
+  DisposableEffect(controller, owner) {
+
+    val executor = ContextCompat.getMainExecutor(context)
+
+    var scanner: BarcodeScanner? = null
+    var disposed = false
+    var cameraState: LiveData<CameraState>? = null
+
+    val observer =
+      Observer<CameraState> { state ->
+
+        state.error?.let {
+
+          Log.w("SnapCopyCamera", "Camera error code: ${it.code}", it.cause)
+
+          latestError()
         }
-        val initialized = controller.initializationFuture
-        initialized.addListener(
-            {
+      }
+
+    val initialized = controller.initializationFuture
+
+    initialized.addListener(
+      {
+
+        if (!disposed) {
+          try {
+
+            initialized.get()
+
+            val decoder =
+              BarcodeScanning.getClient(
+                  BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build(),
+                )
+                .also { scanner = it }
+
+            controller.cameraSelector =
+              if (controller.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
+                CameraSelector.DEFAULT_BACK_CAMERA
+              } else {
+                CameraSelector.DEFAULT_FRONT_CAMERA
+              }
+            controller.setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
+            controller.setImageAnalysisAnalyzer(
+              Dispatchers.Default.asExecutor(),
+              MlKitAnalyzer(listOf(decoder), ImageAnalysis.COORDINATE_SYSTEM_ORIGINAL, executor) {
+                result ->
+
                 if (!disposed) {
-                    try {
-                        initialized.get()
-                        val decoder = BarcodeScanning.getClient(
-                            BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build(),
-                        ).also { scanner = it }
-                        controller.cameraSelector = if (controller.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
-                            CameraSelector.DEFAULT_BACK_CAMERA
-                        } else CameraSelector.DEFAULT_FRONT_CAMERA
-                        controller.setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
-                        controller.setImageAnalysisAnalyzer(
-                            Dispatchers.Default.asExecutor(),
-                            MlKitAnalyzer(listOf(decoder), ImageAnalysis.COORDINATE_SYSTEM_ORIGINAL, executor) { result ->
-                                if (!disposed) {
-                                    val failure = result.getThrowable(decoder)
-                                    if (failure != null) {
-                                        Log.w("SnapCopyCamera", "QR decoder failed", failure)
-                                        latestError()
-                                    } else {
-                                        val codes = result.getValue(decoder)
-                                        if (!codes.isNullOrEmpty()) latestCodes(codes.map { it.rawValue.orEmpty() })
-                                    }
-                                }
-                            },
-                        )
-                        controller.bindToLifecycle(owner)
-                        cameraState = controller.cameraInfo?.cameraState
-                        cameraState?.observe(owner, observer)
-                    } catch (error: Exception) {
-                        Log.w("SnapCopyCamera", "Could not start camera", error)
-                        latestError()
+                  val failure = result.getThrowable(decoder)
+
+                  if (failure != null) {
+                    Log.w("SnapCopyCamera", "QR decoder failed", failure)
+                    latestError()
+                  } else {
+                    val codes = result.getValue(decoder)
+
+                    if (!codes.isNullOrEmpty()) {
+                      latestCodes(codes.map { it.rawValue.orEmpty() })
                     }
+                  }
                 }
-            },
-            executor,
-        )
-        onDispose {
-            disposed = true
-            cameraState?.removeObserver(observer)
-            controller.clearImageAnalysisAnalyzer()
-            controller.unbind()
-            scanner?.close()
+              },
+            )
+            controller.bindToLifecycle(owner)
+            cameraState = controller.cameraInfo?.cameraState
+            cameraState?.observe(owner, observer)
+
+          } catch (error: Exception) {
+
+            Log.w("SnapCopyCamera", "Could not start camera", error)
+            latestError()
+          }
         }
+      },
+      executor,
+    )
+
+    onDispose {
+
+      disposed = true
+
+      cameraState?.removeObserver(observer)
+
+      controller.clearImageAnalysisAnalyzer()
+      controller.unbind()
+
+      scanner?.close()
     }
+  }
 }
