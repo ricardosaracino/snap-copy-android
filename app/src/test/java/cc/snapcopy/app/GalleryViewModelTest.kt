@@ -19,6 +19,7 @@ class GalleryViewModelTest {
     private var listFails = false
     private var listing = files
     private var available = true
+    private var folderError = false
     private val failures = mutableSetOf<String>()
     private var pauseOn: String? = null
     private val gate = CompletableDeferred<Unit>()
@@ -34,18 +35,21 @@ class GalleryViewModelTest {
             file: TransferFile,
             destination: Destination,
             requests: TransferRequests,
-            progress: (Long, Long?) -> Unit,
+            progress: (Long) -> Unit,
         ) {
             attempts.add(file.encFilename)
             if (file.encFilename == pauseOn) gate.await()
             requests.checkActive()
             if (file.encFilename in failures) throw IOException("File is no longer available.")
-            progress(10, 10)
+            progress(file.size ?: 10L)
         }
     }
     private val folders = object : FolderAccess {
         override val current get() = Destination.Folder(directory)
-        override suspend fun writable(destination: Destination) = available
+        override suspend fun writable(destination: Destination): Boolean {
+            if (folderError) throw SecurityException("Folder unavailable")
+            return available
+        }
         override suspend fun rememberDownloads(atRoot: Boolean) = Unit
         override suspend fun remember(uri: String): Destination.Folder {
             directory = uri
@@ -84,6 +88,7 @@ class GalleryViewModelTest {
         model.download()
         dispatcher.scheduler.runCurrent()
         assertEquals(1, model.state.value.progress?.saved)
+        assertEquals(1f / 3, requireNotNull(model.state.value.progress?.fraction), 0.001f)
         assertEquals(1, model.state.value.progress?.ignored)
         assertEquals(setOf("a","b","c"), model.state.value.selected)
         assertTrue(model.state.value.results.isEmpty())
@@ -99,6 +104,21 @@ class GalleryViewModelTest {
         assertEquals(1, model.state.value.ignoredCount)
         assertEquals(listOf("a","b"), attempts)
         assertFalse(model.state.value.locked)
+    }
+
+    @Test fun unknownSizeKeepsProgressIndeterminateAcrossFiles() {
+        listing = listOf(files[0].copy(size = null), files[1], files[2])
+        model.open("unknown-size")
+        dispatcher.scheduler.advanceUntilIdle()
+        pauseOn = "c"
+        model.download()
+        dispatcher.scheduler.runCurrent()
+        val progress = requireNotNull(model.state.value.progress)
+        assertEquals(2, progress.saved)
+        assertNull(progress.fraction)
+        gate.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(3, model.state.value.results.size)
     }
 
     @Test fun staleFolderAndDismissalPreserveTheSelection() {
@@ -118,6 +138,77 @@ class GalleryViewModelTest {
         dispatcher.scheduler.advanceUntilIdle()
         assertEquals("new", directory)
         assertEquals(listOf("a","b","c"), attempts)
+    }
+
+    @Test fun folderCheckFailureUnlocksSelectionAndAllowsRetry() {
+        model.toggle("b")
+        folderError = true
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertFalse(model.state.value.locked)
+        assertEquals("Folder unavailable", model.state.value.notice)
+        assertEquals(setOf("a", "c", "d"), model.state.value.selected)
+        assertTrue(attempts.isEmpty())
+        folderError = false
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("a", "c", "d"), attempts)
+        assertNull(model.state.value.notice)
+    }
+
+    @Test fun unavailablePickerDoesNotStartAnOldBatchWhenChangingFoldersLater() {
+        available = false
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        model.pickerLaunched()
+        model.pickerUnavailable()
+        assertFalse(model.state.value.locked)
+        assertNotNull(model.state.value.notice)
+        model.folder()
+        model.pickerLaunched()
+        model.folderPicked("new")
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(attempts.isEmpty())
+        assertEquals(4, model.state.value.selected.size)
+        assertFalse(model.state.value.locked)
+    }
+
+    @Test fun cancelledRetryRetainsFailuresThatWereNotSaved() {
+        failures += listOf("a", "c", "d")
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        failures.clear()
+        pauseOn = "c"
+        model.download()
+        dispatcher.scheduler.runCurrent()
+        model.cancel()
+        gate.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+        val state = model.state.value
+        assertEquals(SaveResult.Saved, state.results["a"])
+        assertEquals(SaveResult.Saved, state.results["b"])
+        assertTrue(state.results["c"] is SaveResult.Failed)
+        assertTrue(state.results["d"] is SaveResult.Failed)
+        assertTrue(state.selected.isEmpty())
+        assertEquals(0, state.ignoredCount)
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("a", "b", "c", "d", "a", "c", "c", "d"), attempts)
+    }
+
+    @Test fun rescanningRetriesOnlyAfterAnError() {
+        listFails = true
+        model.open("second")
+        dispatcher.scheduler.advanceUntilIdle()
+        assertNotNull(model.state.value.listError)
+        listFails = false
+        model.open("second")
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(files, model.state.value.files)
+        model.toggle("a")
+        model.open("second")
+        dispatcher.scheduler.advanceUntilIdle()
+        assertFalse("a" in model.state.value.selected)
     }
 
     @Test fun aWarmLinkWaitsForCleanup() {

@@ -57,6 +57,7 @@ private fun TransferGalleryPreview() {
                 onToggle = {},
                 onDownload = {},
                 onFolder = {},
+                onScan = {},
                 onCancel = {},
                 onRetryList = {},
                 onFailure = {},

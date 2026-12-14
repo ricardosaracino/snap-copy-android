@@ -11,26 +11,34 @@ internal fun coverFile(files: List<TransferFile>, aspects: Map<String, Float>): 
 
 internal data class Tile(val file: TransferFile, val span: Int, val rowRatio: Float)
 
-internal fun mosaic(files: List<TransferFile>, aspects: Map<String, Float>, columns: Int): List<Tile> = buildList {
-    val row = mutableListOf<Pair<TransferFile, Float>>()
-    fun finishRow() {
-        if (row.isEmpty()) return
-        val rowRatio = row.sumOf { [_, ratio] -> ratio.toDouble() }.toFloat()
-        row.forEachIndexed { index, [file] ->
-            val span = (columns / row.size) + if (index < (columns % row.size)) 1 else 0
-            add(Tile(file, span, rowRatio))
+internal fun mosaic(files: List<TransferFile>, aspects: Map<String, Float>, columns: Int): List<Tile> = buildList(files.size) {
+    var rowStart = 0
+    var rowRatio = 0f
+
+    fun finishRow(end: Int) {
+        val count = end - rowStart
+        for (index in rowStart until end) {
+            val span = columns / count + if (index - rowStart < columns % count) 1 else 0
+            add(Tile(files[index], span, rowRatio))
         }
-        row.clear()
+        rowStart = end
+        rowRatio = 0f
     }
-    for (file in files) {
-        val ratio = if (file.hasPreview(aspects)) aspects[file.encFilename] ?: 0.8f else 1f
+
+    files.forEachIndexed { index, file ->
+        val ratio = if (file.thumbnailUrl == null) 1f else when (val measured = aspects[file.encFilename]) {
+            null -> 0.8f
+            0f -> 1f
+            else -> measured
+        }
         if (ratio > 1f) {
-            finishRow()
+            finishRow(index)
             add(Tile(file, columns, ratio))
+            rowStart = index + 1
         } else {
-            row.add(file to ratio)
-            if (row.size == columns) finishRow()
+            rowRatio += ratio
+            if (index + 1 - rowStart == columns) finishRow(index + 1)
         }
     }
-    finishRow()
+    finishRow(files.size)
 }

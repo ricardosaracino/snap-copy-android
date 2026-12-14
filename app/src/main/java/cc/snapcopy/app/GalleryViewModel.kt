@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.FolderAccess
+import cc.snapcopy.app.data.InvalidTransferException
 import cc.snapcopy.app.data.TransferFile
 import cc.snapcopy.app.data.TransferRequests
 import cc.snapcopy.app.data.Transfers
@@ -37,7 +38,8 @@ data class GalleryState(
 ) {
     val locked get() = preparing || (progress != null)
     val hasFailures get() = results.values.any { it is SaveResult.Failed }
-    val ignoredCount get() = files.count { (encFilename) -> encFilename !in selected && encFilename !in results }
+    // File keys are unique and a completed file is never selected.
+    val ignoredCount get() = files.size - selected.size - results.size
 }
 
 class GalleryViewModel(private val api: Transfers, private val folders: FolderAccess) : ViewModel() {
@@ -50,9 +52,11 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
     val currentTree get() = (folders.current as? Destination.Folder)?.uri
 
     fun open(id: String) {
-        if (mutable.value.locked) {
-            deferredId = id.takeUnless { it == mutable.value.id }
-        } else if (mutable.value.id != id) {
+        val current = mutable.value
+        val shouldLoad = current.id != id || current.listError != null
+        if (current.locked) {
+            deferredId = id.takeIf { shouldLoad }
+        } else if (shouldLoad) {
             load(id)
         }
     }
@@ -79,10 +83,14 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 if (listing === requests) {
-                    mutable.value = GalleryState(id = id, listError = "Couldn’t load this transfer. Check your connection and try again.")
+                    val reason = if (error is InvalidTransferException) error.message
+                        else "Couldn’t load this transfer. Check your connection and try again."
+                    mutable.value = GalleryState(id = id, listError = reason)
                 }
+            } finally {
+                if (listing === requests) listing = null
             }
         }
     }
@@ -95,23 +103,34 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
     }
 
     fun folder() {
-        if (mutable.value.locked) return
-        mutable.update { it.copy(preparing = true, launchPicker = true) }
+        if (mutable.value.locked || mutable.value.loading) return
+        mutable.update { it.copy(preparing = true, launchPicker = true, notice = null) }
     }
 
     fun useDownloads(atRoot: Boolean) {
-        if (mutable.value.locked) return
+        if (mutable.value.locked || mutable.value.loading) return
+        prepareFolder {
+            folders.rememberDownloads(atRoot)
+            finished()
+        }
+    }
+
+    private fun prepareFolder(action: suspend () -> Unit) {
         mutable.update { it.copy(preparing = true, notice = null) }
         viewModelScope.launch {
             try {
-                folders.rememberDownloads(atRoot)
-                finished()
+                action()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 finished(error.message ?: "Couldn’t use this folder.")
             }
         }
+    }
+
+    fun pickerUnavailable() {
+        pickerFiles = emptyList()
+        finished("Couldn’t open the system folder picker on this device.")
     }
 
     fun pickerLaunched() { mutable.update { it.copy(launchPicker = false) } }
@@ -124,13 +143,9 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
             finished()
             return
         }
-        viewModelScope.launch {
-            try {
-                val destination = folders.remember(uri)
-                if (targets.isEmpty()) finished() else runBatch(targets, destination)
-            } catch (error: Exception) {
-                finished(error.message ?: "Couldn’t use this folder.")
-            }
+        prepareFolder {
+            val destination = folders.remember(uri)
+            if (targets.isEmpty()) finished() else runBatch(targets, destination)
         }
     }
 
@@ -140,11 +155,10 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
         val retry = current.hasFailures
         val targets = current.files.filter { (encFilename) ->
             if (retry) current.results[encFilename] is SaveResult.Failed
-            else (encFilename in current.selected) && (encFilename !in current.results)
+            else encFilename in current.selected
         }
         if (targets.isEmpty()) return
-        mutable.update { it.copy(preparing = true, notice = null) }
-        viewModelScope.launch {
+        prepareFolder {
             val destination = folders.current
             if ((destination == null) || !folders.writable(destination)) {
                 pickerFiles = targets
@@ -159,51 +173,46 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
         val id = requireNotNull(mutable.value.id)
         val requests = TransferRequests()
         saving = requests
-        val keys = files.mapTo(mutableSetOf(), TransferFile::encFilename)
         val completed = mutableMapOf<String, SaveResult>()
-        val total = files.sumOf { (val size) -> size ?: 0L }
-        var reliable = (total > 0) && files.all { (val size) -> size != null }
-        var priorBytes = 0L
+        val total = files.sumOf { (val size) -> size?.toDouble() ?: 0.0 }
+        var reliable = total > 0 && files.all { (val size) -> size != null }
+        var priorBytes = 0.0
+        var lastPercent = 0
+        // Keep existing failures until their replacements finish, including during a cancelled retry.
         mutable.update {
             it.copy(
                 preparing = false,
-                selected = it.selected + keys,
-                results = it.results - keys,
                 progress = BatchProgress(ignored = it.ignoredCount, fraction = if (reliable) 0f else null),
             )
         }
         try {
             for (file in files) {
                 requests.checkActive()
-                var bytes = 0L
-                var lastPercent = -1
                 val result = try {
-                    api.save(id, file, destination, requests) { received, length ->
-                        bytes = received
-                        val lengthChanged = (length != null) && (length != file.size)
-                        if (lengthChanged || (received > (file.size ?: Long.MAX_VALUE))) {
-                            reliable = false
-                        }
-                        val fraction = if (reliable) ((priorBytes + bytes).toDouble() / total).coerceIn(0.0, 1.0).toFloat() else null
-                        val percent = fraction?.let { (it * 100).toInt() } ?: -2
+                    api.save(id, file, destination, requests) { received ->
+                        if (!reliable) return@save
+                        val fraction = ((priorBytes + received) / total).coerceIn(0.0, 1.0).toFloat()
+                        val percent = (fraction * 100).toInt()
                         if (percent != lastPercent) {
                             mutable.update { it.copy(progress = it.progress?.copy(fraction = fraction)) }
                             lastPercent = percent
                         }
                     }
+                    priorBytes += file.size ?: 0L
                     SaveResult.Saved
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
                     requests.checkActive()
+                    reliable = false
                     SaveResult.Failed(error.message ?: "Couldn’t save this file.")
                 }
-                priorBytes += bytes
                 completed[file.encFilename] = result
                 mutable.update {
                     val progress = requireNotNull(it.progress)
                     it.copy(
                         progress = progress.copy(
+                            fraction = progress.fraction.takeIf { reliable },
                             saved = progress.saved + if (result == SaveResult.Saved) 1 else 0,
                             failed = progress.failed + if (result is SaveResult.Failed) 1 else 0,
                         ),

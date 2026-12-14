@@ -56,22 +56,26 @@ class StorageDeviceTest {
         }
         try {
             val name = "$testId-é.bin"
-            storage.write(Destination.Downloads, name, byteArrayOf(0, 1, -1).inputStream(), 3, TransferRequests()) { _, _ -> }
-            storage.write(Destination.Downloads, name, ByteArray(0).inputStream(), 0, TransferRequests()) { _, _ -> }
+            storage.write(Destination.Downloads, name, byteArrayOf(0, 1, -1).inputStream(), 3, TransferRequests()) {}
+            storage.write(Destination.Downloads, name, ByteArray(0).inputStream(), 0, TransferRequests()) {}
             assertEquals(2, outputs().size)
             val contents = outputs().values.map { resolver.openInputStream(it)!!.use(InputStream::readBytes).toList() }
             assertTrue(contents.contains(listOf(0, 1, -1)))
             assertTrue(contents.contains(emptyList()))
             val cancelled = TransferRequests()
             try {
-                storage.write(Destination.Downloads, "$testId-cancelled", ByteArray(100).inputStream(), 100, cancelled) { n, _ ->
+                storage.write(Destination.Downloads, "$testId-cancelled", ByteArray(100).inputStream(), 100, cancelled) { n ->
                     if (n > 0) cancelled.cancel()
                 }
                 fail("Cancellation must interrupt the write")
             } catch (_: CancellationException) { }
             try {
-                storage.write(Destination.Downloads, "$testId-short", byteArrayOf(1).inputStream(), 22, TransferRequests()) { _, _ -> }
+                storage.write(Destination.Downloads, "$testId-short", byteArrayOf(1).inputStream(), 22, TransferRequests()) {}
                 fail("A short response must fail")
+            } catch (_: IOException) { }
+            try {
+                storage.write(Destination.Downloads, "$testId-long", ByteArray(8).inputStream(), 2, TransferRequests()) {}
+                fail("An oversized response must fail")
             } catch (_: IOException) { }
             assertEquals(2, outputs().size)
         } finally {
@@ -123,9 +127,11 @@ class StorageDeviceTest {
                 val dest = storage.remember(uri.toString())
                 assertEquals(dest, AndroidStorage(isolated).current)
                 assertTrue(storage.writable(dest))
+                val batch = TransferRequests()
                 repeat(2) { index ->
-                    storage.write(dest, "é.txt", byteArrayOf(index.toByte()).inputStream(), 1, TransferRequests()) { _, _ -> }
+                    storage.write(dest, "é.txt", byteArrayOf(index.toByte()).inputStream(), 1, batch) {}
                 }
+                storage.write(dest, "é.txt", byteArrayOf(2).inputStream(), 1, TransferRequests()) {}
                 val children = DocumentsContract.buildChildDocumentsUriUsingTree(uri, docId)
                 val saved = resolver.query(
                     children,
@@ -139,7 +145,7 @@ class StorageDeviceTest {
                             put(cursor.getString(0), resolver.openInputStream(file)!!.use { it.read() })
                         }
                     } }
-                assertEquals(mapOf("é.txt" to 0, "é (1).txt" to 1), saved)
+                assertEquals(mapOf("é.txt" to 0, "é (1).txt" to 1, "é (2).txt" to 2), saved)
                 resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 grant = null
                 assertFalse(storage.writable(dest))
@@ -152,7 +158,7 @@ class StorageDeviceTest {
             } catch (_: SecurityException) {
                 // The device can revoke the grant before the test finishes.
             }
-            shell("rm -f '$path/é.txt' '$path/é (1).txt'")
+            shell("rm -f '$path/é.txt' '$path/é (1).txt' '$path/é (2).txt'")
             shell("rmdir '$path'")
             context.deleteSharedPreferences("$testId-destination")
         }

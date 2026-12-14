@@ -80,14 +80,25 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
         if (previous != null) releaseGrant(previous.toUri())
     }
 
-    private fun createDocument(tree: Uri, name: String, mime: String): Uri {
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        val names = resolver.query(children, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
-            buildSet<String> { while (cursor.moveToNext()) add(cursor.getString(0)) }
-        } ?: throw IOException("Could not read the selected folder.")
+    private fun createDocument(folder: Destination.Folder, name: String, mime: String, requests: TransferRequests): Uri {
+        val tree = folder.uri.toUri()
+        val names = requests.folderNames(folder.uri) {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            resolver.query(children, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
+                val existing = HashSet<String>()
+                while (cursor.moveToNext()) {
+                    requests.checkActive()
+                    existing.add(cursor.getString(0))
+                }
+                existing
+            } ?: throw IOException("Could not read the selected folder.")
+        }
         val displayName = availableName(name, names)
-        return DocumentsContract.createDocument(resolver, root(tree), mime, displayName)
+        requests.checkActive()
+        val uri = DocumentsContract.createDocument(resolver, root(tree), mime, displayName)
             ?: throw IOException("Could not create a file in the selected folder.")
+        names.add(displayName)
+        return uri
     }
 
     override fun write(
@@ -96,13 +107,13 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
         source: InputStream,
         length: Long?,
         requests: TransferRequests,
-        progress: (Long, Long?) -> Unit,
+        progress: (bytes: Long) -> Unit,
     ) {
         requests.checkActive()
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
             ?: "application/octet-stream"
         val uri = when (destination) {
-            is Destination.Folder -> createDocument(destination.uri.toUri(), name, mime)
+            is Destination.Folder -> createDocument(destination, name, mime, requests)
             Destination.Downloads, Destination.DownloadRoot -> {
                 if (Build.VERSION.SDK_INT < 29) throw IOException("Choose a folder before saving on this device.")
                 val values = ContentValues().apply {
@@ -116,20 +127,19 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
                     ?: throw IOException("Could not create a file in Downloads.")
             }
         }
-        var committed = false
         try {
             val output = resolver.openOutputStream(uri, "w") ?: throw IOException("Could not open the output file.")
             output.use {
                 val buffer = ByteArray(64 * 1024)
                 var bytes = 0L
-                progress(bytes, length)
                 while (true) {
                     requests.checkActive()
                     val count = source.read(buffer)
                     if (count == -1) break
+                    if (length != null && count > length - bytes) throw IOException("The download exceeded the expected size.")
                     it.write(buffer, 0, count)
                     bytes += count
-                    progress(bytes, length)
+                    progress(bytes)
                 }
                 if ((length != null) && (bytes != length)) throw IOException("The download ended before the file was complete.")
             }
@@ -138,12 +148,18 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
                 val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
                 if (resolver.update(uri, values, null, null) != 1) throw IOException("Could not finish saving the file.")
             }
-            committed = true
-        } finally {
-            if (!committed) {
-                if (destination is Destination.Folder) DocumentsContract.deleteDocument(resolver, uri)
-                else resolver.delete(uri, null, null)
+        } catch (error: Throwable) {
+            try {
+                if (destination is Destination.Folder) {
+                    requests.invalidateFolderNames()
+                    DocumentsContract.deleteDocument(resolver, uri)
+                } else {
+                    resolver.delete(uri, null, null)
+                }
+            } catch (cleanup: Exception) {
+                error.addSuppressed(cleanup)
             }
+            throw error
         }
     }
 }

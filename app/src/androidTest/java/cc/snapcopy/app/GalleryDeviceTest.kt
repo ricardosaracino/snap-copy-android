@@ -6,11 +6,14 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -60,6 +63,7 @@ class GalleryDeviceTest {
                         },
                         onDownload = {},
                         onFolder = {},
+                        onScan = {},
                         onCancel = {},
                         onRetryList = {},
                         onFailure = {},
@@ -99,28 +103,33 @@ class GalleryDeviceTest {
             ),
         )
         var cancelled = false
+        val fontScale = mutableStateOf(1f)
         compose.setContent {
-            SnapCopyTheme {
-                SnapCopyScreen(
-                    state = screen.value,
-                    onBack = {},
-                    onToggle = {},
-                    onDownload = {},
-                    onFolder = {},
-                    onCancel = {
-                        cancelled = true
-                        screen.value = screen.value.copy(progress = null)
-                    },
-                    onRetryList = {},
-                    onFailure = {},
-                ) {}
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale.value)) {
+                SnapCopyTheme {
+                    SnapCopyScreen(
+                        state = screen.value,
+                        onBack = {},
+                        onToggle = {},
+                        onDownload = {},
+                        onFolder = {},
+                        onScan = {},
+                        onCancel = {
+                            cancelled = true
+                            screen.value = screen.value.copy(progress = null)
+                        },
+                        onRetryList = {},
+                        onFailure = {},
+                    ) {}
+                }
             }
         }
         compose.onNodeWithText("Downloading files").assertIsDisplayed()
         compose.onNodeWithText("Downloading keeps your phone awake", substring = true).assertIsDisplayed()
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
         compose.onNodeWithText("Downloading files").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle { fontScale.value = 2f }
+        compose.onNodeWithText("Cancel").assertIsDisplayed().performClick()
         compose.onNodeWithText("Downloading files").assertDoesNotExist()
         assertTrue(cancelled)
     }

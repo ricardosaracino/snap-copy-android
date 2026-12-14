@@ -49,6 +49,20 @@ class LifecycleDeviceTest {
         }
     }
 
+    @Test fun recreationKeepsATransferOpenedAfterTheOriginalLink() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val original = Intent(Intent.ACTION_VIEW, "https://snapcopy.cc/download/original".toUri(), context, MainActivity::class.java)
+        ActivityScenario.launch<MainActivity>(original).use { scenario ->
+            scenario.onActivity {
+                ViewModelProvider(it)[GalleryViewModel::class.java].open("scanned-transfer")
+            }
+            scenario.recreate()
+            scenario.onActivity {
+                assertEquals("scanned-transfer", ViewModelProvider(it)[GalleryViewModel::class.java].state.value.id)
+            }
+        }
+    }
+
     @Test fun recreationKeepsTheActiveRequestAndSelection() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
@@ -61,12 +75,12 @@ class LifecycleDeviceTest {
                 file: TransferFile,
                 destination: Destination,
                 requests: TransferRequests,
-                progress: (Long, Long?) -> Unit,
+                progress: (Long) -> Unit,
             ) {
                 calls.incrementAndGet()
                 started.complete(Unit)
                 finish.await()
-                progress(1, 1)
+                progress(1)
             }
         }
         val folders = object : FolderAccess {

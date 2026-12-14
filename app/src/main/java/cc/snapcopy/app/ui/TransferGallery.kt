@@ -38,7 +38,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cc.snapcopy.app.GalleryState
 import cc.snapcopy.app.R
 import cc.snapcopy.app.SaveResult
 import cc.snapcopy.app.data.TransferFile
@@ -46,12 +45,25 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
-import coil3.size.Size
 
 @Composable
-internal fun TransferGallery(state: GalleryState, onBack: () -> Unit, onToggle: (String) -> Unit, onFailure: (String) -> Unit) {
-    val aspects = remember(state.id) { mutableStateMapOf<String, Float>() }
-    val onAspect: (String, Float) -> Unit = remember(aspects) { { key, aspect -> aspects[key] = aspect } }
+internal fun TransferGallery(
+    files: List<TransferFile>,
+    selected: Set<String>,
+    results: Map<String, SaveResult>,
+    locked: Boolean,
+    counts: String,
+    onBack: () -> Unit,
+    onToggle: (String) -> Unit,
+    onFailure: (String) -> Unit,
+) {
+    val aspects = remember { mutableStateMapOf<String, Float>() }
+    val onAspect: (String, Float) -> Unit = remember(aspects) {
+        { key, aspect ->
+            // The cover and tile can be sampled at slightly different sizes.
+            if (aspect == 0f || key !in aspects) aspects[key] = aspect
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val width = maxWidth
         val density = LocalDensity.current
@@ -76,11 +88,11 @@ internal fun TransferGallery(state: GalleryState, onBack: () -> Unit, onToggle: 
             }
         }
         val columns = (width / 160.dp).toInt().coerceAtLeast(1)
-        val tiles by remember(state.files, columns) { derivedStateOf { mosaic(state.files, aspects, columns) } }
-        val cover by remember(state.files) { derivedStateOf { coverFile(state.files, aspects) } }
+        val tiles by remember(files, columns) { derivedStateOf { mosaic(files, aspects, columns) } }
+        val cover by remember(files) { derivedStateOf { coverFile(files, aspects) } }
         val seam = with(density) { 1.toDp() }
         Column(Modifier.fillMaxSize().nestedScroll(scroll)) {
-            Cover(cover, state, expanded - ((expanded - compact) * collapse), safeTop, collapse, onBack, onAspect)
+            Cover(cover, counts, locked, expanded - ((expanded - compact) * collapse), safeTop, collapse, onBack, onAspect)
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
                 modifier = Modifier.fillMaxSize().testTag("gallery"),
@@ -97,8 +109,12 @@ internal fun TransferGallery(state: GalleryState, onBack: () -> Unit, onToggle: 
                     )
                 }
                 items(tiles, key = { (file) -> file.encFilename }, span = { (val span) -> GridItemSpan(span) }) { (val file, val rowRatio) ->
-                    val height = (width / rowRatio).coerceIn(78.dp, width * 1.8f)
-                    FileTile(file, file.hasPreview(aspects), Modifier.height(height), state, onAspect, onToggle, onFailure)
+                    val height = (width / rowRatio).coerceIn(78.dp, maxOf(78.dp, width * 1.8f))
+                    FileTile(
+                        file, file.hasPreview(aspects), Modifier.height(height),
+                        file.encFilename in selected, results[file.encFilename], locked,
+                        onAspect, onToggle, onFailure,
+                    )
                 }
             }
         }
@@ -109,8 +125,8 @@ internal fun TransferGallery(state: GalleryState, onBack: () -> Unit, onToggle: 
 private fun Preview(file: TransferFile, modifier: Modifier, onAspect: (String, Float) -> Unit) {
     val context = LocalContext.current
     val request = remember(file.thumbnailUrl, context) {
-        ImageRequest.Builder(context).data(file.thumbnailUrl).size(Size.ORIGINAL)
-            .diskCachePolicy(CachePolicy.DISABLED).memoryCachePolicy(CachePolicy.DISABLED).build()
+        ImageRequest.Builder(context).data(file.thumbnailUrl)
+            .diskCachePolicy(CachePolicy.DISABLED).build()
     }
     AsyncImage(
         model = request,
@@ -133,19 +149,14 @@ private fun Preview(file: TransferFile, modifier: Modifier, onAspect: (String, F
 @Composable
 private fun Cover(
     file: TransferFile?,
-    state: GalleryState,
+    counts: String,
+    locked: Boolean,
     height: Dp,
     safeTop: Dp,
     collapse: Float,
     onBack: () -> Unit,
     onAspect: (String, Float) -> Unit,
 ) {
-    val saved = state.results.values.count { it == SaveResult.Saved }
-    val failed = state.results.size - saved
-    val counts = if (state.files.isEmpty()) "0 files" else if (state.results.isEmpty()) {
-        val noun = if (state.files.size == 1) "file" else "files"
-        "${state.files.size} $noun · ${state.selected.size} selected"
-    } else saveSummary(saved, failed, state.ignoredCount)
     Box(Modifier.fillMaxWidth().height(height).background(Color(0xFF09090B))) {
         if (file != null) key(file.encFilename) {
             Preview(file, Modifier.fillMaxSize().testTag("cover-${file.encFilename}"), onAspect)
@@ -169,7 +180,7 @@ private fun Cover(
         )
         IconButton(
             onClick = onBack,
-            enabled = !state.locked,
+            enabled = !locked,
             modifier = Modifier.align(Alignment.TopStart)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Start))
                 .padding(start = 6.dp, top = 2.dp),
@@ -199,17 +210,17 @@ private fun FileTile(
     file: TransferFile,
     hasPreview: Boolean,
     modifier: Modifier,
-    state: GalleryState,
+    selected: Boolean,
+    result: SaveResult?,
+    locked: Boolean,
     onAspect: (String, Float) -> Unit,
     onToggle: (String) -> Unit,
     onFailure: (String) -> Unit,
 ) {
     val key = file.encFilename
-    val result = state.results[key]
-    val selected = key in state.selected
     val action = when (result) {
-        null -> Modifier.toggleable(value = selected, enabled = !state.locked, role = Role.Checkbox) { onToggle(key) }
-        is SaveResult.Failed -> Modifier.clickable(enabled = !state.locked, onClickLabel = "Show failure reason") { onFailure(key) }
+        null -> Modifier.toggleable(value = selected, enabled = !locked, role = Role.Checkbox) { onToggle(key) }
+        is SaveResult.Failed -> Modifier.clickable(enabled = !locked, onClickLabel = "Show failure reason") { onFailure(key) }
         SaveResult.Saved -> Modifier
     }
     val description = when (result) {

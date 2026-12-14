@@ -16,8 +16,9 @@ import org.robolectric.annotation.Config
 class AndroidFloorTest {
     @Test fun androidEightInflatesTheLauncherAndRequiresAFolder() = runBlocking {
         val application = RuntimeEnvironment.getApplication()
-        val icon = application.resources.getDrawable(R.mipmap.ic_launcher, application.theme)
-        assertTrue(icon is AdaptiveIconDrawable)
+        for (icon in listOf(R.mipmap.ic_launcher, R.mipmap.ic_launcher_round)) {
+            assertTrue(application.getDrawable(icon) is AdaptiveIconDrawable)
+        }
         val storage = AndroidStorage(application)
         assertNull(storage.current)
         assertFalse(storage.writable(Destination.Downloads))
