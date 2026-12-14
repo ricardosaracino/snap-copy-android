@@ -140,6 +140,25 @@ class GalleryViewModelTest {
         assertEquals(listOf("a","b","c"), attempts)
     }
 
+    @Test fun pickerResultAfterProcessDeathSavesTheFolderWithoutResumingDownloads() {
+        val restored = GalleryViewModel(api, object : FolderAccess by folders {
+            override suspend fun remember(uri: String): Destination.Folder {
+                gate.await()
+                return folders.remember(uri)
+            }
+        })
+        restored.open("one")
+        restored.folderPicked("Trips")
+        dispatcher.scheduler.runCurrent()
+        assertEquals(files, restored.state.value.files)
+        assertTrue(restored.state.value.locked)
+        gate.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(Destination.Folder("Trips"), restored.currentDestination)
+        assertTrue(attempts.isEmpty())
+        assertFalse(restored.state.value.locked)
+    }
+
     @Test fun folderCheckFailureUnlocksSelectionAndAllowsRetry() {
         model.toggle("b")
         folderError = true

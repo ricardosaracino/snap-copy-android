@@ -126,6 +126,7 @@ class StorageDeviceTest {
                 grant = uri
                 val dest = storage.remember(uri.toString())
                 assertEquals(dest, AndroidStorage(isolated).current)
+                assertEquals(testId, resolver.folderDisplayName(uri))
                 assertTrue(storage.writable(dest))
                 val batch = TransferRequests()
                 repeat(2) { index ->

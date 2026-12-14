@@ -6,14 +6,14 @@ Snap Copy saves original files from [snapcopy.cc](https://snapcopy.cc/) to your 
 
 1. Open **Snap Copy**, tap **Scan** and allow camera access. Point the camera at a Snap Copy transfer QR code. You can also use your phone’s camera if Android opens the verified link in Snap Copy.
 2. Review the files. All files start selected. Tap a tile to include or exclude it.
-3. Use **Folder** to change the save location, then tap **Download**. Snap Copy remembers your choice.
+3. Tap **Folder** to check or change the save location, then tap **Download**. Snap Copy remembers your choice and marks it with a checkmark at the top of the list.
 
 **Scan** and **Folder** are available before you open a transfer. **Download** appears only when a transfer contains files. Closing the scanner leaves your current transfer unchanged.
 
 | Android version | Default save location | Change the location |
 | --- | --- | --- |
-| Android 10 and newer | `Download/Snap Copy/` | Choose **Folder → Downloads** for `Download/`, **Browse folders** for another directory, or **Snap Copy** to restore the default. |
-| Android 8 and 9 | Choose a directory on the first download. | Tap **Folder** to open Android’s folder picker. |
+| Android 10 and newer | `Download/Snap Copy/` | Choose **Downloads** for `Download/` or **Browse folders** for another directory. Once you switch, the **Snap Copy** shortcut disappears. To return, use **Browse folders** to select `Download/Snap Copy/`. |
+| Android 8 and 9 | Choose a directory on the first download. | Tap **Folder** to choose a directory. Once you’ve chosen one, tap **Folder → Browse folders** to change it. |
 
 The bundled QR scanner works offline and accepts only Snap Copy transfer links. Loading a transfer and downloading files require a connection. If loading fails, reconnect and tap **Retry** or scan the same code again.
 

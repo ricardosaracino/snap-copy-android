@@ -1,5 +1,6 @@
 package cc.snapcopy.app.data
 
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -33,9 +34,6 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
             is Destination.Folder -> runCatching { writableTree(destination.uri.toUri()) }.getOrDefault(defaultValue = false)
         }
     }
-
-    private fun root(tree: Uri): Uri =
-        DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
 
     private fun writableTree(tree: Uri): Boolean {
         return resolver.persistedUriPermissions.any { (it.uri == tree) && it.isWritePermission } &&
@@ -161,6 +159,20 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
             }
             throw error
         }
+    }
+}
+
+private fun root(tree: Uri): Uri =
+    DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+
+internal suspend fun ContentResolver.folderDisplayName(tree: Uri): String? = withContext(Dispatchers.IO) {
+    try {
+        query(root(tree), arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+        }
+    } catch (_: RuntimeException) {
+        // A saved provider or its permission may have disappeared since the folder was picked.
+        null
     }
 }
 

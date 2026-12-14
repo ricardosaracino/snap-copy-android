@@ -49,7 +49,7 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
     private var saving: TransferRequests? = null
     private var deferredId: String? = null
     private var pickerFiles: List<TransferFile> = emptyList()
-    val currentTree get() = (folders.current as? Destination.Folder)?.uri
+    val currentDestination get() = folders.current
 
     fun open(id: String) {
         val current = mutable.value
@@ -75,8 +75,8 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
             try {
                 val files = api.list(id, requests)
                 if (listing === requests) {
-                    mutable.value = GalleryState(
-                        id = id,
+                    mutable.value = mutable.value.copy(
+                        loading = false,
                         files = files,
                         selected = files.mapTo(mutableSetOf(), TransferFile::encFilename),
                     )
@@ -87,7 +87,7 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
                 if (listing === requests) {
                     val reason = if (error is InvalidTransferException) error.message
                         else "Couldn’t load this transfer. Check your connection and try again."
-                    mutable.value = GalleryState(id = id, listError = reason)
+                    mutable.value = mutable.value.copy(loading = false, listError = reason)
                 }
             } finally {
                 if (listing === requests) listing = null
@@ -136,11 +136,14 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
     fun pickerLaunched() { mutable.update { it.copy(launchPicker = false) } }
 
     fun folderPicked(uri: String?) {
-        if (!mutable.value.preparing) return
+        // Android can deliver the picker result to a new process. Keep the choice even
+        // when the pending batch is gone, without starting a download in the new process.
+        val current = mutable.value
+        if (current.progress != null) return
         val targets = pickerFiles
         pickerFiles = emptyList()
         if (uri == null) {
-            finished()
+            if (current.preparing) finished()
             return
         }
         prepareFolder {

@@ -2,7 +2,6 @@ package cc.snapcopy.app
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -12,33 +11,20 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import cc.snapcopy.app.data.AndroidStorage
+import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.TransferApi
 import cc.snapcopy.app.data.transferId
+import cc.snapcopy.app.ui.SaveLocationDialog
 import cc.snapcopy.app.ui.SnapCopyScreen
 import cc.snapcopy.app.ui.SnapCopyTheme
 
@@ -78,7 +64,7 @@ class MainActivity : ComponentActivity() {
                     if (state.launchPicker) {
                         model.pickerLaunched()
                         try {
-                            picker.launch(model.currentTree?.toUri())
+                            picker.launch((model.currentDestination as? Destination.Folder)?.uri?.toUri())
                         } catch (_: ActivityNotFoundException) {
                             model.pickerUnavailable()
                         } catch (_: SecurityException) {
@@ -92,7 +78,7 @@ class MainActivity : ComponentActivity() {
                     onToggle = model::toggle,
                     onDownload = model::download,
                     onFolder = {
-                        if (Build.VERSION.SDK_INT >= 29) showFolders = true else model.folder()
+                        if (model.currentDestination == null) model.folder() else showFolders = true
                     },
                     onScan = {
                         if (!scanOpen && !model.state.value.locked) {
@@ -107,29 +93,14 @@ class MainActivity : ComponentActivity() {
                     onDismissNotice = model::dismissNotice,
                 )
                 if (showFolders) {
-                    AlertDialog(
-                        onDismissRequest = { showFolders = false },
-                        title = { Text("Save location") },
-                        text = {
-                            Column(Modifier.verticalScroll(rememberScrollState())) {
-                                FolderOption(R.drawable.ic_folder, "Snap Copy", "Download / Snap Copy") {
-                                    showFolders = false
-                                    model.useDownloads(atRoot = false)
-                                }
-                                FolderOption(R.drawable.ic_download, "Downloads", "Internal storage / Download") {
-                                    showFolders = false
-                                    model.useDownloads(atRoot = true)
-                                }
-                                FolderOption(R.drawable.ic_folder, "Browse folders", "Choose another location") {
-                                    showFolders = false
-                                    model.folder()
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = { showFolders = false }) { Text("Cancel") }
-                        },
-                    )
+                    model.currentDestination?.let { current ->
+                        SaveLocationDialog(
+                            current = current,
+                            onDismiss = { showFolders = false },
+                            onDownloads = { model.useDownloads(atRoot = true) },
+                            onBrowse = model::folder,
+                        )
+                    }
                 }
             }
         }
@@ -148,17 +119,5 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(intent: Intent) {
         if (intent.action == Intent.ACTION_VIEW) transferId(intent.dataString)?.let(model::open)
-    }
-}
-
-@Composable
-private fun FolderOption(icon: Int, title: String, description: String, onClick: () -> Unit) {
-    ListItem(
-        supportingContent = { Text(description) },
-        leadingContent = { Icon(painterResource(icon), contentDescription = null) },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
-    ) {
-        Text(title)
     }
 }
