@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -14,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -180,24 +182,33 @@ class GalleryDeviceTest {
         waitForAspect(4f / 3)
     }
 
-    @Test
-    fun pullDownExpandsTheCoverAndRefreshesAnEmptyTransfer() {
-        var refreshes = 0
+    private fun showRefreshGallery(
+        state: State<GalleryState>,
+        onBack: () -> Unit = {},
+        onRefresh: () -> Unit
+    ) {
         compose.setContent {
             SnapCopyTheme {
                 SnapCopyScreen(
-                    state = GalleryState(id = "empty"),
-                    onBack = {},
+                    state = state.value,
+                    onBack = onBack,
                     onToggle = {},
                     onDownload = {},
                     onFolder = {},
                     onScan = {},
                     onCancel = {},
-                    onRetryList = { refreshes++ },
+                    onRetryList = onRefresh,
                     onFailure = {},
                 ) {}
             }
         }
+    }
+
+    @Test
+    fun pullDownExpandsTheCoverAndRefreshesAnEmptyTransfer() {
+        val state = mutableStateOf(GalleryState(id = "empty"))
+        var refreshes = 0
+        showRefreshGallery(state) { refreshes++ }
 
         val grid = compose.onNodeWithTag("gallery")
         val expandedTop = grid.getUnclippedBoundsInRoot().top
@@ -208,6 +219,134 @@ class GalleryDeviceTest {
         compose.runOnIdle { assertEquals(1, refreshes) }
         assertEquals(expandedTop.value, grid.getUnclippedBoundsInRoot().top.value, 1f)
         compose.onNodeWithText("This transfer is empty.", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Files refreshed").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(listRevision = 1) }
+        compose.onNodeWithText("Files refreshed").assertIsDisplayed()
+    }
+
+    @Test
+    fun headerPullConfirmsOnceAfterSuccessAndKeepsBackClickable() {
+        val file = photo("mountains", 120, 90)
+        val state = mutableStateOf(GalleryState(id = "photos", files = listOf(file)))
+        var refreshes = 0
+        var backs = 0
+        showRefreshGallery(state, onBack = { backs++ }) {
+            refreshes++
+            state.value = state.value.copy(refreshing = true)
+        }
+
+        val message = compose.onNodeWithText("Files refreshed")
+        message.assertDoesNotExist()
+        // A successful foreground reload has no corresponding user gesture.
+        compose.runOnIdle { state.value = state.value.copy(listRevision = 1) }
+        message.assertDoesNotExist()
+
+        val header = compose.onNodeWithTag("gallery-header")
+        header.performTouchInput { swipeDown(startY = centerY, endY = centerY + 220.dp.toPx()) }
+        compose.runOnIdle { assertEquals(1, refreshes) }
+        message.assertDoesNotExist()
+        header.performTouchInput { swipeDown(startY = centerY, endY = centerY + 220.dp.toPx()) }
+        compose.runOnIdle {
+            assertEquals(1, refreshes)
+            state.value = state.value.copy(refreshing = false, listRevision = 2)
+        }
+
+        message.assertIsDisplayed()
+        val expected = header.fetchSemanticsNode().boundsInRoot.center
+        val actual = message.fetchSemanticsNode().boundsInRoot.center
+        assertEquals(expected.x, actual.x, 2f)
+        assertEquals(expected.y, actual.y, 2f)
+        compose.onNodeWithContentDescription("Back").performTouchInput { click() }
+        compose.runOnIdle { assertEquals(1, backs) }
+        compose.mainClock.advanceTimeBy(2_500)
+        message.assertDoesNotExist()
+    }
+
+    @Test
+    fun headerPullRefreshesInPlaceWithTheCoverCollapsed() {
+        val files = List(60) { TransferFile("doc-$it", "$it.pdf", 10, null) }
+        val state = mutableStateOf(GalleryState(id = "docs", files = files))
+        var refreshes = 0
+        showRefreshGallery(state) {
+            refreshes++
+            state.value = state.value.copy(refreshing = true)
+        }
+
+        val grid = compose.onNodeWithTag("gallery")
+        val header = compose.onNodeWithTag("gallery-header")
+        val expanded = header.fetchSemanticsNode().size.height
+        grid.performTouchInput { swipeUp() }
+        grid.performScrollToKey("doc-30")
+        val collapsed = header.fetchSemanticsNode().size.height
+        assertTrue(collapsed < expanded)
+        val tile = compose.onNodeWithTag("tile-doc-30").assertIsDisplayed()
+        val top = tile.getUnclippedBoundsInRoot().top
+
+        fun assertPositionUnchanged() {
+            assertEquals(collapsed, header.fetchSemanticsNode().size.height)
+            assertEquals(top, tile.assertIsDisplayed().getUnclippedBoundsInRoot().top)
+        }
+
+        header.performTouchInput { swipeDown(startY = centerY, endY = centerY + 50.dp.toPx()) }
+        compose.runOnIdle { assertEquals(0, refreshes) }
+        assertPositionUnchanged()
+
+        header.performTouchInput { swipeDown(startY = centerY, endY = centerY + 220.dp.toPx()) }
+        compose.runOnIdle { assertEquals(1, refreshes) }
+        assertPositionUnchanged()
+
+        compose.runOnIdle {
+            state.value = state.value.copy(
+                files = files + TransferFile("new", "new.pdf", 10, null),
+                refreshing = false,
+                listRevision = 1
+            )
+        }
+        compose.onNodeWithText("Files refreshed").assertIsDisplayed()
+        assertPositionUnchanged()
+    }
+
+    @Test
+    fun gridDragScrollsBeforeItCanRefresh() {
+        val files = List(60) { TransferFile("doc-$it", "$it.pdf", 10, null) }
+        val state = mutableStateOf(GalleryState(id = "docs", files = files))
+        var refreshes = 0
+        showRefreshGallery(state) { refreshes++ }
+        val grid = compose.onNodeWithTag("gallery")
+        grid.performScrollToKey("doc-30")
+        fun position() = grid.fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].value()
+
+        val before = position()
+        grid.performTouchInput {
+            swipeDown(startY = centerY, endY = centerY + 220.dp.toPx(), durationMillis = 600)
+        }
+        val after = position()
+        assertTrue(after > 0 && after < before)
+        compose.runOnIdle { assertEquals(0, refreshes) }
+    }
+
+    @Test
+    fun headerRefreshFailureShowsRetryAndOnlySuccessConfirms() {
+        val state = mutableStateOf(GalleryState(id = "empty"))
+        var refreshes = 0
+        showRefreshGallery(state) {
+            refreshes++
+            state.value = if (refreshes == 1) {
+                state.value.copy(refreshError = "Offline")
+            } else {
+                state.value.copy(refreshError = null, listRevision = 1)
+            }
+        }
+
+        compose.onNodeWithTag("gallery-header").performTouchInput {
+            swipeDown(startY = centerY, endY = centerY + 220.dp.toPx())
+        }
+        compose.onNodeWithText("Offline").assertIsDisplayed()
+        compose.onNodeWithText("Files refreshed").assertDoesNotExist()
+        compose.onNodeWithText("Retry").performClick()
+        compose.onNodeWithText("Files refreshed").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(2, refreshes) }
     }
 
     @Test

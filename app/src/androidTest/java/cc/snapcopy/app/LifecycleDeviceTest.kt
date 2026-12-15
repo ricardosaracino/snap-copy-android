@@ -11,12 +11,18 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import cc.snapcopy.app.data.*
+import cc.snapcopy.app.data.Destination
+import cc.snapcopy.app.data.FolderAccess
+import cc.snapcopy.app.data.TransferFile
+import cc.snapcopy.app.data.TransferRequests
+import cc.snapcopy.app.data.Transfers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicInteger
@@ -24,7 +30,8 @@ import kotlin.time.Duration.Companion.seconds
 
 @RunWith(AndroidJUnit4::class)
 class LifecycleDeviceTest {
-    @Test fun coldAndWarmLinksReachTheSameReceiver() = runBlocking<Unit> {
+    @Test
+    fun coldAndWarmLinksReachTheSameReceiver() = runBlocking<Unit> {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         fun link(segment: String) = Intent(
@@ -33,6 +40,7 @@ class LifecycleDeviceTest {
             context,
             MainActivity::class.java,
         )
+
         val cold = link("snapcopy-android-routing-check").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val activity = instrumentation.startActivitySync(cold) as MainActivity
         lateinit var receiver: GalleryViewModel
@@ -49,21 +57,31 @@ class LifecycleDeviceTest {
         }
     }
 
-    @Test fun recreationKeepsATransferOpenedAfterTheOriginalLink() {
+    @Test
+    fun recreationKeepsATransferOpenedAfterTheOriginalLink() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val original = Intent(Intent.ACTION_VIEW, "https://snapcopy.cc/download/original".toUri(), context, MainActivity::class.java)
+        val original = Intent(
+            Intent.ACTION_VIEW,
+            "https://snapcopy.cc/download/original".toUri(),
+            context,
+            MainActivity::class.java
+        )
         ActivityScenario.launch<MainActivity>(original).use { scenario ->
             scenario.onActivity {
                 ViewModelProvider(it)[GalleryViewModel::class.java].open("scanned-transfer")
             }
             scenario.recreate()
             scenario.onActivity {
-                assertEquals("scanned-transfer", ViewModelProvider(it)[GalleryViewModel::class.java].state.value.id)
+                assertEquals(
+                    "scanned-transfer",
+                    ViewModelProvider(it)[GalleryViewModel::class.java].state.value.id
+                )
             }
         }
     }
 
-    @Test fun recreationKeepsTheActiveRequestAndSelection() = runBlocking {
+    @Test
+    fun recreationKeepsTheActiveRequestAndSelection() = runBlocking {
         val started = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         val calls = AtomicInteger()
@@ -112,7 +130,8 @@ class LifecycleDeviceTest {
         }
     }
 
-    @Test fun packagedIconProvidesTheSystemMonochromeLayer() {
+    @Test
+    fun packagedIconProvidesTheSystemMonochromeLayer() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val icon = context.getDrawable(context.applicationInfo.icon) as AdaptiveIconDrawable
         assertNotNull(icon.foreground)

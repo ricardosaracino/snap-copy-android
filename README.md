@@ -17,7 +17,9 @@ Snap Copy saves original files from [snapcopy.cc](https://snapcopy.cc/) to your 
 
 The bundled QR scanner works offline and accepts only Snap Copy transfer links. Loading a transfer and downloading files require a connection. If loading fails, reconnect and tap **Retry** or scan the same code again.
 
-Pull down on the gallery to refresh the transfer and retry missing previews. Snap Copy also refreshes when you return to the app. Unchanged files keep their selections and download results. New files and replacements with a different size or expiry time start selected. Downloads skip files that expire before their turn. If a refresh fails, tap **Retry** in the gallery.
+Pull down on the header to refresh the transfer and retry missing previews without losing your place. At the top of the gallery, you can also pull down on the file grid. **Files refreshed** appears briefly near the top of the screen when the refresh succeeds. If it fails, tap **Retry** in the gallery.
+
+Snap Copy also refreshes when you return to the app. Unchanged files keep their selections and download results. New files and replacements with a different size or expiry time start selected. Downloads skip files that expire before their turn.
 
 The header shows the first image with a working preview in the transfer’s original order, even when the first file is a document. If the transfer is empty or all previews are unavailable, the header shows the bundled Snap Copy artwork. Wide photos fill a row and narrower photos share the available width. Every tile displays its filename. A file can still be saved if its preview is unavailable.
 

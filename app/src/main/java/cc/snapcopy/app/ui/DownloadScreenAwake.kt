@@ -81,7 +81,9 @@ internal suspend fun keepDownloadScreenAwake(window: Window): Nothing = coroutin
           when (event.actionMasked) {
             MotionEvent.ACTION_UP,
             MotionEvent.ACTION_CANCEL,
-            MotionEvent.ACTION_OUTSIDE -> false
+            MotionEvent.ACTION_OUTSIDE,
+              -> false
+
             else -> true
           }
 

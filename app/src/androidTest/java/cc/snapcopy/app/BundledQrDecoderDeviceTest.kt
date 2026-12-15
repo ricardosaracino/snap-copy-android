@@ -9,14 +9,16 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class BundledQrDecoderDeviceTest {
-    @Test fun bundledDecoderReadsSnapCopyAndUnrelatedQrCodes() {
+    @Test
+    fun bundledDecoderReadsSnapCopyAndUnrelatedQrCodes() {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         BarcodeScanning.getClient(
             BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build(),
@@ -26,7 +28,11 @@ class BundledQrDecoderDeviceTest {
                     requireNotNull(BitmapFactory.decodeStream(it))
                 }
                 return try {
-                    val result = Tasks.await(scanner.process(InputImage.fromBitmap(image, 0)), 15, TimeUnit.SECONDS)
+                    val result = Tasks.await(
+                        scanner.process(InputImage.fromBitmap(image, 0)),
+                        15,
+                        TimeUnit.SECONDS
+                    )
                     requireNotNull(result.single().rawValue)
                 } finally {
                     image.recycle()

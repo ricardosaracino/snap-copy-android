@@ -13,15 +13,23 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.*
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -83,30 +91,35 @@ class QrCameraActivity : ComponentActivity() {
           }
         }
 
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(Modifier
+          .fillMaxSize()
+          .background(Color.Black)) {
 
           if (cameraAllowed && !cameraError) {
             QrCameraPreview(
               onCodes = codes@{ codes ->
 
-                  if (isFinishing) {
-                    return@codes
-                  }
+                if (isFinishing) {
+                  return@codes
+                }
 
-                  val id = codes.firstNotNullOfOrNull(::transferId)
+                val id = codes.firstNotNullOfOrNull(::transferId)
 
-                  if (id == null) {
-                    invalidCode = true
-                  } else {
-                    setResult(RESULT_OK, Intent().putExtra(SCANNED_TRANSFER_ID, id))
-                    finish()
-                  }
-                },
+                if (id == null) {
+                  invalidCode = true
+                } else {
+                  setResult(RESULT_OK, Intent().putExtra(SCANNED_TRANSFER_ID, id))
+                  finish()
+                }
+              },
               onError = { cameraError = true },
             )
           }
 
-          Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+          Box(Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .padding(16.dp)) {
 
             Surface(
               modifier = Modifier.align(Alignment.TopStart),
@@ -156,6 +169,7 @@ class QrCameraActivity : ComponentActivity() {
                   }
                 }
               }
+
               cameraError ->
                 Column(
                   Modifier.align(Alignment.Center),
@@ -170,6 +184,7 @@ class QrCameraActivity : ComponentActivity() {
 
                   TextButton(onClick = { cameraError = false }) { Text("Try again") }
                 }
+
               else ->
                 Surface(
                   modifier = Modifier.align(Alignment.BottomCenter),
@@ -234,10 +249,10 @@ class QrCameraActivity : ComponentActivity() {
     }
 
     Toast.makeText(
-        this,
-        "Allow camera access for Snap Copy in Android settings.",
-        Toast.LENGTH_LONG,
-      )
+      this,
+      "Allow camera access for Snap Copy in Android settings.",
+      Toast.LENGTH_LONG,
+    )
       .show()
   }
 

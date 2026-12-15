@@ -103,17 +103,17 @@ private fun customFolder(folder: Destination.Folder): FolderItem {
   val resolver = LocalContext.current.contentResolver
 
   val item by
-    produceState(FolderItem("Custom folder", "Loading folder name…"), tree) {
+  produceState(FolderItem("Custom folder", "Loading folder name…"), tree) {
 
-      val name = resolver.folderDisplayName(tree)
+    val name = resolver.folderDisplayName(tree)
 
-      value =
-        if (name == null) {
-          FolderItem("Custom folder", "Folder name unavailable")
-        } else {
-          FolderItem(name, "Custom folder")
-        }
-    }
+    value =
+      if (name == null) {
+        FolderItem("Custom folder", "Folder name unavailable")
+      } else {
+        FolderItem(name, "Custom folder")
+      }
+  }
 
   return item
 }
@@ -164,12 +164,14 @@ private fun FolderOption(item: FolderItem, checked: Boolean = false, onClick: ()
     },
     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
     modifier =
-      Modifier.clickable(role = Role.Button, onClick = onClick).semantics {
+      Modifier
+        .clickable(role = Role.Button, onClick = onClick)
+        .semantics {
 
-        if (checked) {
-          selected = true
-        }
-      },
+          if (checked) {
+            selected = true
+          }
+        },
   ) {
 
     Text(item.title)

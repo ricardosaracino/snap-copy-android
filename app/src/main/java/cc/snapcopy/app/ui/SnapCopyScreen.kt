@@ -39,11 +39,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -55,7 +60,9 @@ import cc.snapcopy.app.BatchProgress
 import cc.snapcopy.app.GalleryState
 import cc.snapcopy.app.R
 import cc.snapcopy.app.SaveResult
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 
 internal val Fuchsia = Color(0xFFE879F9)
 
@@ -107,16 +114,38 @@ fun SnapCopyScreen(
 
   val refreshMessages = remember { SnackbarHostState() }
 
+  // Only pulls and explicit retries request a confirmation. Foreground reloads stay quiet.
+  var requestedRevision by rememberSaveable(state.id) { mutableStateOf<Int?>(null) }
+
+  val requestRefresh: () -> Unit = {
+    if (!state.locked && !state.refreshing) {
+      requestedRevision = state.listRevision + 1
+      onRetryList()
+    }
+  }
+
+  val confirmed = requestedRevision == state.listRevision
+  val accessibility = LocalAccessibilityManager.current
+
+  LaunchedEffect(confirmed, state.listRevision) {
+    if (confirmed) {
+      val timeout = accessibility?.calculateRecommendedTimeoutMillis(2_000L, containsText = true)
+      delay((timeout ?: 2_000L).milliseconds)
+      requestedRevision = null
+    }
+  }
+
   LaunchedEffect(state.refreshError, state.id) {
 
     val message = state.refreshError ?: return@LaunchedEffect
+    requestedRevision = null
 
     if (refreshMessages.showSnackbar(
         message,
         actionLabel = "Retry",
       ) == SnackbarResult.ActionPerformed
     ) {
-      onRetryList()
+      requestRefresh()
     }
   }
 
@@ -156,7 +185,8 @@ fun SnapCopyScreen(
           onFailure,
           refreshing = state.refreshing,
           listRevision = state.listRevision,
-          onRefresh = onRetryList,
+          showRefreshConfirmation = confirmed && !state.refreshing && !state.locked,
+          onRefresh = requestRefresh,
         )
       }
     } else {

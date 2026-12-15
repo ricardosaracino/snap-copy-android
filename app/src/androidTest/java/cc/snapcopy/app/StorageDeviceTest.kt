@@ -19,10 +19,16 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
-import cc.snapcopy.app.data.*
+import cc.snapcopy.app.data.AndroidStorage
+import cc.snapcopy.app.data.Destination
+import cc.snapcopy.app.data.TransferRequests
+import cc.snapcopy.app.data.folderDisplayName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,43 +46,94 @@ class StorageDeviceTest {
     private val resolver = context.contentResolver
     private val testId = "SnapCopyTest-" + UUID.randomUUID()
 
-    @Test fun mediaStoreCommitsOriginalsAndCleansIncompleteFiles() {
+    @Test
+    fun mediaStoreCommitsOriginalsAndCleansIncompleteFiles() {
         assumeTrue(Build.VERSION.SDK_INT >= 29)
         val storage = AndroidStorage(context)
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         fun outputs(): Map<String, Uri> {
             val query = android.os.Bundle().apply {
-                putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, "_display_name LIKE ?")
-                putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf("$testId%"))
-                if (Build.VERSION.SDK_INT >= 30) putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+                putString(
+                    android.content.ContentResolver.QUERY_ARG_SQL_SELECTION,
+                    "_display_name LIKE ?"
+                )
+                putStringArray(
+                    android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
+                    arrayOf("$testId%")
+                )
+                if (Build.VERSION.SDK_INT >= 30) putInt(
+                    MediaStore.QUERY_ARG_MATCH_PENDING,
+                    MediaStore.MATCH_INCLUDE
+                )
             }
-            return resolver.query(collection, arrayOf("_id", "_display_name"), query, null)!!.use { c ->
-                buildMap { while (c.moveToNext()) put(c.getString(1), ContentUris.withAppendedId(collection, c.getLong(0))) }
-            }
+            return resolver.query(collection, arrayOf("_id", "_display_name"), query, null)!!
+                .use { c ->
+                    buildMap {
+                        while (c.moveToNext()) put(
+                            c.getString(1),
+                            ContentUris.withAppendedId(collection, c.getLong(0))
+                        )
+                    }
+                }
         }
         try {
             val name = "$testId-é.bin"
-            storage.write(Destination.Downloads, name, byteArrayOf(0, 1, -1).inputStream(), 3, TransferRequests()) {}
-            storage.write(Destination.Downloads, name, ByteArray(0).inputStream(), 0, TransferRequests()) {}
+            storage.write(
+                Destination.Downloads,
+                name,
+                byteArrayOf(0, 1, -1).inputStream(),
+                3,
+                TransferRequests()
+            ) {}
+            storage.write(
+                Destination.Downloads,
+                name,
+                ByteArray(0).inputStream(),
+                0,
+                TransferRequests()
+            ) {}
             assertEquals(2, outputs().size)
-            val contents = outputs().values.map { resolver.openInputStream(it)!!.use(InputStream::readBytes).toList() }
+            val contents = outputs().values.map {
+                resolver.openInputStream(it)!!.use(InputStream::readBytes).toList()
+            }
             assertTrue(contents.contains(listOf(0, 1, -1)))
             assertTrue(contents.contains(emptyList()))
             val cancelled = TransferRequests()
             try {
-                storage.write(Destination.Downloads, "$testId-cancelled", ByteArray(100).inputStream(), 100, cancelled) { n ->
+                storage.write(
+                    Destination.Downloads,
+                    "$testId-cancelled",
+                    ByteArray(100).inputStream(),
+                    100,
+                    cancelled
+                ) { n ->
                     if (n > 0) cancelled.cancel()
                 }
                 fail("Cancellation must interrupt the write")
-            } catch (_: CancellationException) { }
+            } catch (_: CancellationException) {
+            }
             try {
-                storage.write(Destination.Downloads, "$testId-short", byteArrayOf(1).inputStream(), 22, TransferRequests()) {}
+                storage.write(
+                    Destination.Downloads,
+                    "$testId-short",
+                    byteArrayOf(1).inputStream(),
+                    22,
+                    TransferRequests()
+                ) {}
                 fail("A short response must fail")
-            } catch (_: IOException) { }
+            } catch (_: IOException) {
+            }
             try {
-                storage.write(Destination.Downloads, "$testId-long", ByteArray(8).inputStream(), 2, TransferRequests()) {}
+                storage.write(
+                    Destination.Downloads,
+                    "$testId-long",
+                    ByteArray(8).inputStream(),
+                    2,
+                    TransferRequests()
+                ) {}
                 fail("An oversized response must fail")
-            } catch (_: IOException) { }
+            } catch (_: IOException) {
+            }
             assertEquals(2, outputs().size)
         } finally {
             outputs().values.forEach { resolver.delete(it, null, null) }
@@ -84,10 +141,15 @@ class StorageDeviceTest {
     }
 
     private fun shell(command: String): String =
-        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+        ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand(
+                command
+            )
+        )
             .bufferedReader().use { it.readText() }
 
-    @Test fun systemPickerGrantPersistsAndRevocationIsDetected() = runBlocking {
+    @Test
+    fun systemPickerGrantPersistsAndRevocationIsDetected() = runBlocking {
         // Isolate this test's preference and files from the user's chosen directory.
         val isolated = object : ContextWrapper(context) {
             override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
@@ -103,13 +165,20 @@ class StorageDeviceTest {
         try {
             ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
                 scenario.onActivity { activity ->
-                    val launcher = activity.activityResultRegistry.register(testId, OpenDocumentTree()) { received.complete(it) }
+                    val launcher = activity.activityResultRegistry.register(
+                        testId,
+                        OpenDocumentTree()
+                    ) { received.complete(it) }
                     launcher.launch(DocumentsContract.buildDocumentUri(authority, docId))
                 }
                 val device = UiDevice.getInstance(instrumentation)
-                assertTrue("The picker should open the disposable folder", device.wait(Until.hasObject(By.text(testId)), 15_000))
-                val select = device.findObject(By.res(Pattern.compile(".*:id/(action_menu_select|button_select)")))
-                    ?: device.findObject(By.text(Pattern.compile("(?i)use this folder|select|select folder|use folder")))
+                assertTrue(
+                    "The picker should open the disposable folder",
+                    device.wait(Until.hasObject(By.text(testId)), 15_000)
+                )
+                val select =
+                    device.findObject(By.res(Pattern.compile(".*:id/(action_menu_select|button_select)")))
+                        ?: device.findObject(By.text(Pattern.compile("(?i)use this folder|select|select folder|use folder")))
                 requireNotNull(select) { "Folder picker selection action missing" }.click()
                 val deadline = android.os.SystemClock.elapsedRealtime() + 12_000
                 while (!received.isDone && (android.os.SystemClock.elapsedRealtime() < deadline)) {
@@ -130,7 +199,13 @@ class StorageDeviceTest {
                 assertTrue(storage.writable(dest))
                 val batch = TransferRequests()
                 repeat(2) { index ->
-                    storage.write(dest, "é.txt", byteArrayOf(index.toByte()).inputStream(), 1, batch) {}
+                    storage.write(
+                        dest,
+                        "é.txt",
+                        byteArrayOf(index.toByte()).inputStream(),
+                        1,
+                        batch
+                    ) {}
                 }
                 storage.write(dest, "é.txt", byteArrayOf(2).inputStream(), 1, TransferRequests()) {}
                 val children = DocumentsContract.buildChildDocumentsUriUsingTree(uri, docId)
@@ -140,21 +215,34 @@ class StorageDeviceTest {
                     null,
                     null,
                     null,
-                )!!.use { cursor -> buildMap<String, Int> {
+                )!!.use { cursor ->
+                    buildMap<String, Int> {
                         while (cursor.moveToNext()) {
-                            val file = DocumentsContract.buildDocumentUriUsingTree(uri, cursor.getString(1))
-                            put(cursor.getString(0), resolver.openInputStream(file)!!.use { it.read() })
+                            val file = DocumentsContract.buildDocumentUriUsingTree(
+                                uri,
+                                cursor.getString(1)
+                            )
+                            put(
+                                cursor.getString(0),
+                                resolver.openInputStream(file)!!.use { it.read() })
                         }
-                    } }
+                    }
+                }
                 assertEquals(mapOf("é.txt" to 0, "é (1).txt" to 1, "é (2).txt" to 2), saved)
-                resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                resolver.releasePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
                 grant = null
                 assertFalse(storage.writable(dest))
             }
         } finally {
             try {
                 grant?.let {
-                    resolver.releasePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    resolver.releasePersistableUriPermission(
+                        it,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
                 }
             } catch (_: SecurityException) {
                 // The device can revoke the grant before the test finishes.

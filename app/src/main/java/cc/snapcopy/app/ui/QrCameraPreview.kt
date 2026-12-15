@@ -105,8 +105,8 @@ internal fun QrCameraPreview(onCodes: (List<String>) -> Unit, onError: () -> Uni
 
             val decoder =
               BarcodeScanning.getClient(
-                  BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build(),
-                )
+                BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build(),
+              )
                 .also { scanner = it }
 
             controller.cameraSelector =
@@ -118,8 +118,11 @@ internal fun QrCameraPreview(onCodes: (List<String>) -> Unit, onError: () -> Uni
             controller.setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
             controller.setImageAnalysisAnalyzer(
               Dispatchers.Default.asExecutor(),
-              MlKitAnalyzer(listOf(decoder), ImageAnalysis.COORDINATE_SYSTEM_ORIGINAL, executor) {
-                result ->
+              MlKitAnalyzer(
+                listOf(decoder),
+                ImageAnalysis.COORDINATE_SYSTEM_ORIGINAL,
+                executor,
+              ) { result ->
 
                 if (!disposed) {
                   val failure = result.getThrowable(decoder)

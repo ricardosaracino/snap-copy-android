@@ -44,7 +44,9 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
 
       when (destination) {
         Destination.Downloads,
-        Destination.DownloadRoot -> Build.VERSION.SDK_INT >= 29
+        Destination.DownloadRoot,
+          -> Build.VERSION.SDK_INT >= 29
+
         is Destination.Folder ->
           runCatching { writableTree(destination.uri.toUri()) }.getOrDefault(defaultValue = false)
       }
@@ -143,18 +145,18 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
             DocumentsContract.getTreeDocumentId(tree),
           )
 
-        resolver.query(children, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
-          cursor ->
+        resolver.query(children, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
+          ?.use { cursor ->
 
-          val existing = HashSet<String>()
+            val existing = HashSet<String>()
 
-          while (cursor.moveToNext()) {
-            requests.checkActive()
-            existing.add(cursor.getString(0))
-          }
+            while (cursor.moveToNext()) {
+              requests.checkActive()
+              existing.add(cursor.getString(0))
+            }
 
-          existing
-        } ?: throw IOException("Could not read the selected folder.")
+            existing
+          } ?: throw IOException("Could not read the selected folder.")
       }
 
     val displayName = availableName(name, names)
@@ -190,7 +192,8 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
       when (destination) {
         is Destination.Folder -> createDocument(destination, name, mime, requests)
         Destination.Downloads,
-        Destination.DownloadRoot -> {
+        Destination.DownloadRoot,
+          -> {
           if (Build.VERSION.SDK_INT < 29) {
             throw IOException("Choose a folder before saving on this device.")
           }

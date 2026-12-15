@@ -1,9 +1,15 @@
 package cc.snapcopy.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -59,10 +65,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -92,6 +100,7 @@ internal fun TransferGallery(
   onFailure: (String) -> Unit,
   refreshing: Boolean,
   listRevision: Int,
+  showRefreshConfirmation: Boolean,
   onRefresh: () -> Unit,
 ) {
 
@@ -193,15 +202,23 @@ internal fun TransferGallery(
 
     val seam = with(density) { 1.toDp() }
 
-    Column(
-      Modifier
-        .fillMaxSize()
-        .nestedScroll(scroll),
-    ) {
+    // Let pullToRefresh handle downward header drags without expanding the cover or moving files.
+    val headerScroll = rememberScrollableState { delta ->
+      if (delta < 0f) scroll.consume(delta).y else 0f
+    }
+
+    Column(Modifier.fillMaxSize()) {
 
       TransferCover(
         height = expanded - ((expanded - compact) * collapse),
         safeTop = safeTop,
+        modifier = Modifier
+          .testTag("gallery-header")
+          .scrollable(
+            state = headerScroll,
+            orientation = Orientation.Vertical,
+            enabled = !locked,
+          ),
         file = cover,
         counts = counts,
         locked = locked,
@@ -214,6 +231,7 @@ internal fun TransferGallery(
         columns = GridCells.Fixed(columns),
         modifier = Modifier
           .fillMaxSize()
+          .nestedScroll(scroll)
           .testTag("gallery"),
         contentPadding = PaddingValues(bottom = safeBottom + 80.dp),
         horizontalArrangement = Arrangement.spacedBy(seam),
@@ -254,6 +272,32 @@ internal fun TransferGallery(
             onFailure,
           )
         }
+      }
+    }
+
+    AnimatedVisibility(
+      visible = showRefreshConfirmation,
+      modifier = Modifier.align(Alignment.TopCenter),
+      enter = fadeIn(),
+      exit = fadeOut(),
+    ) {
+      // Keep the toast at the pull location even if the grid moves while the request runs.
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(expanded),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          "Files refreshed",
+          modifier = Modifier
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .background(Charcoal.copy(alpha = .94f), CircleShape)
+            .padding(horizontal = 24.dp, vertical = 6.dp),
+          color = Color.White,
+          fontSize = 14.sp,
+          fontWeight = FontWeight.Medium,
+        )
       }
     }
 
@@ -317,6 +361,7 @@ internal fun expandedCoverHeight(width: Dp, availableHeight: Dp, minHeight: Dp):
 internal fun TransferCover(
   height: Dp,
   safeTop: Dp,
+  modifier: Modifier = Modifier,
   file: TransferFile? = null,
   counts: String? = null,
   locked: Boolean = false,
@@ -326,7 +371,7 @@ internal fun TransferCover(
 ) {
 
   Box(
-    Modifier
+    modifier
       .fillMaxWidth()
       .height(height)
       .background(Color(0xFF09090B)),

@@ -4,21 +4,28 @@ import android.os.Build
 import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.*
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.ui.SaveLocationDialog
 import cc.snapcopy.app.ui.SnapCopyTheme
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SaveLocationDialogDeviceTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private fun assertActive(title: String, vararg following: String) {
         compose.onAllNodes(isSelected()).assertCountEquals(1)
@@ -26,11 +33,15 @@ class SaveLocationDialogDeviceTest {
         val bottom = active.fetchSemanticsNode().boundsInRoot.bottom
         for (other in following) {
             val row = compose.onNodeWithText(other).assertIsDisplayed()
-            assertTrue("$other must follow $title", row.fetchSemanticsNode().boundsInRoot.top >= bottom)
+            assertTrue(
+                "$other must follow $title",
+                row.fetchSemanticsNode().boundsInRoot.top >= bottom
+            )
         }
     }
 
-    @Test @SdkSuppress(minSdkVersion = 29)
+    @Test
+    @SdkSuppress(minSdkVersion = 29)
     fun downloadsReplacesTheDefaultAndAppearsOnlyOnce() {
         val current = mutableStateOf<Destination>(Destination.Downloads)
         var dismissals = 0
@@ -52,7 +63,8 @@ class SaveLocationDialogDeviceTest {
         compose.runOnIdle { assertEquals(2, dismissals) }
     }
 
-    @Test fun pickedFolderShowsItsNameAndPathAboveOtherChoices() {
+    @Test
+    fun pickedFolderShowsItsNameAndPathAboveOtherChoices() {
         val tree = DocumentsContract.buildTreeDocumentUri(
             "com.android.externalstorage.documents", "primary:Pictures/Trip + Café",
         )

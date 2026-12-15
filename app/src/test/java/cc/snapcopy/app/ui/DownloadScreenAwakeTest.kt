@@ -8,8 +8,13 @@ import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.*
-import org.junit.Assert.*
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,11 +33,20 @@ class DownloadScreenAwakeTest {
     private var keys = 0
     private var motions = 0
 
-    @Before fun setup() {
+    @Before
+    fun setup() {
         val dialog = object : Dialog(RuntimeEnvironment.getApplication()) {
-            override fun dispatchTouchEvent(event: MotionEvent): Boolean { touches++; return true }
-            override fun dispatchKeyEvent(event: KeyEvent): Boolean { keys++; return false }
-            override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean { motions++; return true }
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                touches++; return true
+            }
+
+            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+                keys++; return false
+            }
+
+            override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+                motions++; return true
+            }
         }
         window = requireNotNull(dialog.window)
     }
@@ -46,7 +60,8 @@ class DownloadScreenAwakeTest {
         }
     }
 
-    @Test fun dimsAfterIdleAndStaysBrightThroughoutTouchBeforeRestartingTimer() = runTest {
+    @Test
+    fun dimsAfterIdleAndStaysBrightThroughoutTouchBeforeRestartingTimer() = runTest {
         window.attributes = window.attributes.apply { screenBrightness = .42f }
         val originalCallback = window.callback
         val download = launch { keepDownloadScreenAwake(window) }
@@ -80,7 +95,8 @@ class DownloadScreenAwakeTest {
         assertSame(originalCallback, window.callback)
     }
 
-    @Test fun keyAndMouseInputRestoreAutomaticBrightnessAndForwardEvents() = runTest {
+    @Test
+    fun keyAndMouseInputRestoreAutomaticBrightnessAndForwardEvents() = runTest {
         assertEquals(-1f, window.attributes.screenBrightness)
         val download = launch { keepDownloadScreenAwake(window) }
         runCurrent()
@@ -88,7 +104,14 @@ class DownloadScreenAwakeTest {
         runCurrent()
         assertEquals(0f, window.attributes.screenBrightness)
 
-        assertFalse(window.callback.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)))
+        assertFalse(
+            window.callback.dispatchKeyEvent(
+                KeyEvent(
+                    KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_DPAD_DOWN
+                )
+            )
+        )
         assertEquals(1, keys)
         assertEquals(-1f, window.attributes.screenBrightness)
         runCurrent()
@@ -112,7 +135,8 @@ class DownloadScreenAwakeTest {
         assertEquals(0, window.attributes.flags and FLAG_KEEP_SCREEN_ON)
     }
 
-    @Test fun cleanupPreservesAnExistingKeepAwakeFlagAndCancelsPendingDimming() = runTest {
+    @Test
+    fun cleanupPreservesAnExistingKeepAwakeFlagAndCancelsPendingDimming() = runTest {
         window.addFlags(FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply { screenBrightness = .25f }
         val originalCallback = window.callback

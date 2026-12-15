@@ -24,16 +24,20 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import cc.snapcopy.app.ui.KeepDownloadScreenAwake
 import cc.snapcopy.app.ui.SnapCopyTheme
-import org.junit.Assert.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class DownloadScreenAwakeDeviceTest {
-    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun dialogDimsRestoresOnRealInputAndCleansUpAcrossLifecycleChanges() {
+    @Test
+    fun dialogDimsRestoresOnRealInputAndCleansUpAcrossLifecycleChanges() {
         val visible = mutableStateOf(true)
         var taps = 0
         lateinit var window: Window
@@ -53,7 +57,9 @@ class DownloadScreenAwakeDeviceTest {
                         onDispose {}
                     }
                     KeepDownloadScreenAwake()
-                    Text("Download in progress", Modifier.clickable { taps++ }.padding(32.dp))
+                    Text("Download in progress", Modifier
+                        .clickable { taps++ }
+                        .padding(32.dp))
                 }
             }
         }
