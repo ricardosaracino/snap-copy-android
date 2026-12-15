@@ -2,13 +2,17 @@ package cc.snapcopy.app.data
 
 import java.net.URI
 import java.net.URLDecoder
+import java.time.Instant
 
 data class TransferFile(
   val encFilename: String,
   val filename: String,
   val size: Long?,
   val thumbnailUrl: String?,
+  val expiresAt: Instant? = null,
 )
+
+internal fun TransferFile.isExpired(now: Instant): Boolean = expiresAt?.let { it <= now } == true
 
 internal fun String.isTransferKey(): Boolean =
   isNotBlank() && this != "." && this != ".." && none { it.isISOControl() }
@@ -19,9 +23,9 @@ fun transferId(link: String?): String? {
 
   if (
     !uri.scheme.equals("https", ignoreCase = true) ||
-      !uri.host.equals("snapcopy.cc", ignoreCase = true) ||
-      uri.rawUserInfo != null ||
-      (uri.port != -1 && uri.port != 443)
+    !uri.host.equals("snapcopy.cc", ignoreCase = true) ||
+    uri.rawUserInfo != null ||
+    (uri.port != -1 && uri.port != 443)
   ) {
     return null
   }

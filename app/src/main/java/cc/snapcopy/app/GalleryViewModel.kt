@@ -8,11 +8,13 @@ import cc.snapcopy.app.data.InvalidTransferException
 import cc.snapcopy.app.data.TransferFile
 import cc.snapcopy.app.data.TransferRequests
 import cc.snapcopy.app.data.Transfers
+import cc.snapcopy.app.data.isExpired
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.Instant
 
 sealed interface SaveResult {
 
@@ -40,6 +42,9 @@ data class GalleryState(
   val launchPicker: Boolean = false,
   val progress: BatchProgress? = null,
   val notice: String? = null,
+  val refreshing: Boolean = false,
+  val refreshError: String? = null,
+  val listRevision: Int = 0,
 ) {
 
   val locked
@@ -53,8 +58,11 @@ data class GalleryState(
     get() = files.size - selected.size - results.size
 }
 
-class GalleryViewModel(private val api: Transfers, private val folders: FolderAccess) :
-  ViewModel() {
+class GalleryViewModel(
+  private val api: Transfers,
+  private val folders: FolderAccess,
+  private val now: () -> Instant = Instant::now,
+) : ViewModel() {
 
   private val mutable = MutableStateFlow(GalleryState())
 
@@ -65,6 +73,8 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
   private var saving: TransferRequests? = null
 
   private var deferredId: String? = null
+
+  private var refreshAfterUnlock = false
 
   private var pickerFiles: List<TransferFile> = emptyList()
 
@@ -84,16 +94,75 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
     }
   }
 
+  fun onForeground() {
+
+    removeExpiredFiles()
+
+    val current = mutable.value
+
+    if (current.locked) {
+      refreshAfterUnlock = current.id != null
+    } else if (current.listError == null) {
+      reload()
+    }
+  }
+
   fun reload() {
 
     val current = mutable.value
 
-    if (!current.locked && (current.listError != null)) {
-      current.id?.let(::load)
+    val id = current.id ?: return
+
+    if (current.locked || listing != null) {
+      return
+    }
+
+    val keepGallery = current.listError == null
+
+    if (keepGallery) {
+      removeExpiredFiles()
+    }
+
+    load(id, keepGallery = keepGallery)
+  }
+
+  private fun removeExpiredFiles() {
+
+    val current = mutable.value
+
+    val time = now()
+
+    val remaining = current.files.filterNot { it.isExpired(time) }
+
+    if (remaining.size != current.files.size) {
+      mutable.value = current.withFiles(remaining)
     }
   }
 
-  private fun load(id: String) {
+  private fun GalleryState.withFiles(updated: List<TransferFile>): GalleryState {
+
+    val previous = files.associateBy(TransferFile::encFilename)
+    val selection = mutableSetOf<String>()
+    val retained = mutableMapOf<String, SaveResult>()
+
+    for (file in updated) {
+      val key = file.encFilename
+      val old = previous[key]
+
+      // Uploading a replacement reuses the filename token and preview URL.
+      val unchanged = old != null && old.size == file.size && old.expiresAt == file.expiresAt
+
+      if (!unchanged || key in selected) {
+        selection += key
+      } else {
+        results[key]?.let { retained[key] = it }
+      }
+    }
+
+    return copy(files = updated, selected = selection, results = retained)
+  }
+
+  private fun load(id: String, keepGallery: Boolean = false) {
 
     listing?.cancel()
 
@@ -101,7 +170,12 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
 
     listing = requests
 
-    mutable.value = GalleryState(id = id, loading = true)
+    mutable.value =
+      if (keepGallery) {
+        mutable.value.copy(refreshing = true, refreshError = null)
+      } else {
+        GalleryState(id = id, loading = true)
+      }
 
     viewModelScope.launch {
 
@@ -110,12 +184,12 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
         val files = api.list(id, requests)
 
         if (listing === requests) {
+          val time = now()
+          val current = mutable.value
+
           mutable.value =
-            mutable.value.copy(
-              loading = false,
-              files = files,
-              selected = files.mapTo(mutableSetOf(), TransferFile::encFilename),
-            )
+            current.withFiles(files.filterNot { it.isExpired(time) })
+              .copy(loading = false, refreshing = false, listRevision = current.listRevision + 1)
         }
 
       } catch (cancelled: CancellationException) {
@@ -132,7 +206,13 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
               "Couldn’t load this transfer. Check your connection and try again."
             }
 
-          mutable.value = mutable.value.copy(loading = false, listError = reason)
+          mutable.value =
+            if (keepGallery) {
+              removeExpiredFiles()
+              mutable.value.copy(refreshing = false, refreshError = reason)
+            } else {
+              mutable.value.copy(loading = false, listError = reason)
+            }
         }
 
       } finally {
@@ -150,8 +230,8 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
 
     if (
       current.locked ||
-        (key in current.results) ||
-        current.files.none { (encFilename) -> encFilename == key }
+      (key in current.results) ||
+      current.files.none { (encFilename) -> encFilename == key }
     ) {
       return
     }
@@ -255,20 +335,25 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
     }
   }
 
-  fun download() {
+  fun download(retryFailed: Boolean = mutable.value.hasFailures) {
 
-    val current = mutable.value
-
-    if (current.locked || (current.id == null)) {
+    if (mutable.value.locked || mutable.value.refreshing) {
       return
     }
 
-    val retry = current.hasFailures
+    removeExpiredFiles()
 
+    val current = mutable.value
+
+    if (current.id == null) {
+      return
+    }
+
+    // Keep the action the user tapped even if the last failed file just expired.
     val targets =
       current.files.filter { (encFilename) ->
 
-        if (retry) {
+        if (retryFailed) {
           current.results[encFilename] is SaveResult.Failed
         } else {
           encFilename in current.selected
@@ -292,9 +377,23 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
     }
   }
 
-  private suspend fun runBatch(files: List<TransferFile>, destination: Destination) {
+  private fun GalleryState.isPending(file: TransferFile): Boolean =
+    file.encFilename in selected || results[file.encFilename] is SaveResult.Failed
 
-    val id = requireNotNull(mutable.value.id)
+  private suspend fun runBatch(targets: List<TransferFile>, destination: Destination) {
+
+    removeExpiredFiles()
+
+    val current = mutable.value
+
+    val files = targets.filter { current.isPending(it) }
+
+    if (files.isEmpty()) {
+      finished()
+      return
+    }
+
+    val id = requireNotNull(current.id)
 
     val requests = TransferRequests()
 
@@ -302,11 +401,26 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
 
     val completed = mutableMapOf<String, SaveResult>()
 
-    val total = files.sumOf { (val size) -> size?.toDouble() ?: 0.0 }
+    var total = files.sumOf { (val size) -> size?.toDouble() ?: 0.0 }
 
     var reliable = total > 0 && files.all { (val size) -> size != null }
     var priorBytes = 0.0
     var lastPercent = 0
+
+    fun reportProgress(received: Long) {
+
+      if (!reliable || total <= 0) {
+        return
+      }
+
+      val fraction = ((priorBytes + received) / total).coerceIn(0.0, 1.0).toFloat()
+      val percent = (fraction * 100).toInt()
+
+      if (percent != lastPercent) {
+        mutable.update { it.copy(progress = it.progress?.copy(fraction = fraction)) }
+        lastPercent = percent
+      }
+    }
 
     // Keep existing failures until their replacements finish, including during a cancelled retry.
     mutable.update {
@@ -331,24 +445,22 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
       for (file in files) {
         requests.checkActive()
 
+        // A foreground refresh may have pruned this file while an earlier save was running.
+        val pending = mutable.value.isPending(file)
+        if (!pending || file.isExpired(now())) {
+          if (pending) {
+            removeExpiredFiles()
+          }
+
+          total -= file.size ?: 0L
+          reportProgress(0L)
+          continue
+        }
+
         val result =
           try {
 
-            api.save(id, file, destination, requests) { received ->
-
-              if (!reliable) {
-                return@save
-              }
-
-              val fraction = ((priorBytes + received) / total).coerceIn(0.0, 1.0).toFloat()
-
-              val percent = (fraction * 100).toInt()
-
-              if (percent != lastPercent) {
-                mutable.update { it.copy(progress = it.progress?.copy(fraction = fraction)) }
-                lastPercent = percent
-              }
-            }
+            api.save(id, file, destination, requests, ::reportProgress)
             priorBytes += file.size ?: 0L
             SaveResult.Saved
 
@@ -397,7 +509,12 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
       saving = null
       mutable.update {
 
-        it.copy(results = it.results + completed, selected = it.selected - completed.keys)
+        val visibleKeys = it.files.mapTo(hashSetOf(), TransferFile::encFilename)
+
+        it.copy(
+          results = it.results + completed.filterKeys { key -> key in visibleKeys },
+          selected = it.selected - completed.keys,
+        )
       }
       finished()
     }
@@ -437,9 +554,16 @@ class GalleryViewModel(private val api: Transfers, private val folders: FolderAc
 
     val next = deferredId
 
-    deferredId = null
+    val shouldRefresh = refreshAfterUnlock
 
-    next?.let(::open)
+    deferredId = null
+    refreshAfterUnlock = false
+
+    if (next != null) {
+      open(next)
+    } else if (shouldRefresh) {
+      reload()
+    }
   }
 
   override fun onCleared() {

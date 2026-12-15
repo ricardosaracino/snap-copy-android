@@ -31,18 +31,18 @@ import cc.snapcopy.app.ui.SnapCopyTheme
 class MainActivity : ComponentActivity() {
 
   private val model by
-    viewModels<GalleryViewModel> {
+  viewModels<GalleryViewModel> {
 
-      viewModelFactory {
+    viewModelFactory {
 
-        initializer {
+      initializer {
 
-          val storage = AndroidStorage(applicationContext)
+        val storage = AndroidStorage(applicationContext)
 
-          GalleryViewModel(TransferApi(storage), storage)
-        }
+        GalleryViewModel(TransferApi(storage), storage)
       }
     }
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
 
@@ -153,6 +153,13 @@ class MainActivity : ComponentActivity() {
         }
       }
     }
+  }
+
+  override fun onStart() {
+
+    model.onForeground()
+
+    super.onStart()
   }
 
   override fun onSaveInstanceState(outState: Bundle) {

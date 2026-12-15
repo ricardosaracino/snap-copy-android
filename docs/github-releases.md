@@ -34,7 +34,7 @@ adb install -r releases/latest/download/snapcopy.apk
 1. Tap **Scan**. On a fresh install, deny the camera request once, then tap **Allow camera** and grant access. Close and reopen the scanner, then rotate the device.
 2. Scan an unrelated QR code. The scanner should show a warning and stay open.
 3. Turn off networking and scan a valid Snap Copy code. The app should return to the transfer screen with a connection error. Reconnect and tap **Retry** to load the files.
-4. For a live check, create a temporary transfer using the [six sample photos](assets/). Scan its QR code, download all six and compare their SHA-256 hashes with the originals. Remove the temporary transfer when finished.
+4. For a live check, create a temporary transfer using the [six sample photos](../app/src/debug/res/drawable-nodpi/). Scan its QR code, download all six and compare their SHA-256 hashes with the originals. Remove the temporary transfer when finished.
 
 ## Publish on GitHub
 

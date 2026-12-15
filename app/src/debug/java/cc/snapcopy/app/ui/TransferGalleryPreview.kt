@@ -34,13 +34,14 @@ private fun TransferGalleryPreview() {
         )
 
       listOf(
-        photo("Cathedral facade", R.drawable.preview_cathedral_facade),
+        photo("Robert Hrovat", R.drawable.preview_robert_hrovat),
         TransferFile("visit-notes", "Visit notes.txt", 248, null),
-        photo("Cathedral interior", R.drawable.preview_cathedral_interior),
+        photo("okndmrcn", R.drawable.preview_okndmrcn),
         TransferFile("photo-locations", "Photo locations.txt", 376, null),
-        photo("Bronze relief", R.drawable.preview_cathedral_relief),
-        photo("Cathedral rooftop", R.drawable.preview_cathedral_rooftop),
-        photo("Stone statue", R.drawable.preview_cathedral_statue),
+        photo("Fatma Kaya", R.drawable.preview_fatma_kaya),
+        photo("Eitan Rudinsky", R.drawable.preview_eitan_rudinsky),
+        photo("rahimegul", R.drawable.preview_rahimegul),
+        photo("Aslak Sonderland", R.drawable.preview_aslak_sonderland),
       )
     }
 
@@ -53,7 +54,22 @@ private fun TransferGalleryPreview() {
 
         val resource = request.data.toString().substringAfterLast('/').toInt()
 
-        BitmapFactory.decodeResource(resources, resource).asImage()
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+
+        BitmapFactory.decodeResource(resources, resource, options)
+
+        val longestSide = maxOf(options.outWidth, options.outHeight)
+
+        var sampleSize = 1
+
+        while (longestSide / sampleSize > 1600) {
+          sampleSize *= 2
+        }
+
+        options.inJustDecodeBounds = false
+        options.inSampleSize = sampleSize
+
+        BitmapFactory.decodeResource(resources, resource, options).asImage()
       }
     }
 

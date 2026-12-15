@@ -1,6 +1,13 @@
 package cc.snapcopy.app
 
-import cc.snapcopy.app.data.*
+import cc.snapcopy.app.data.Destination
+import cc.snapcopy.app.data.InvalidTransferException
+import cc.snapcopy.app.data.TransferApi
+import cc.snapcopy.app.data.TransferFile
+import cc.snapcopy.app.data.TransferRequests
+import cc.snapcopy.app.data.availableName
+import cc.snapcopy.app.data.outputFilename
+import cc.snapcopy.app.data.transferId
 import cc.snapcopy.app.ui.Tile
 import cc.snapcopy.app.ui.coverFile
 import cc.snapcopy.app.ui.mosaic
@@ -15,7 +22,11 @@ import mockwebserver3.MockResponseBody
 import mockwebserver3.MockWebServer
 import okio.Buffer
 import okio.BufferedSink
-import org.junit.Assert.*
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
@@ -23,7 +34,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
 class ContractTest {
-    @Test fun cancelInterruptsABlockedOriginalRead() = runBlocking {
+    @Test
+    fun cancelInterruptsABlockedOriginalRead() = runBlocking {
         MockWebServer().use { server ->
             val readStarted = CompletableDeferred<Unit>()
             val releaseBody = CountDownLatch(1)
@@ -49,7 +61,12 @@ class ContractTest {
             )
             val outcome = async(Dispatchers.Default) {
                 runCatching {
-                    api.save("batch", TransferFile("f", "f.bin", body.contentLength, null), Destination.Downloads, requests) {}
+                    api.save(
+                        "batch",
+                        TransferFile("f", "f.bin", body.contentLength, null),
+                        Destination.Downloads,
+                        requests
+                    ) {}
                 }.exceptionOrNull()
             }
             try {
@@ -62,8 +79,12 @@ class ContractTest {
         }
     }
 
-    @Test fun linksDecodeOneSegmentOnce() {
-        assertEquals("a/b + %2F", transferId("https://snapcopy.cc/download/a%2Fb%20+%20%252F?x=1#top"))
+    @Test
+    fun linksDecodeOneSegmentOnce() {
+        assertEquals(
+            "a/b + %2F",
+            transferId("https://snapcopy.cc/download/a%2Fb%20+%20%252F?x=1#top")
+        )
         assertEquals("abc", transferId("https://snapcopy.cc/download/abc"))
         for (invalid in listOf(
             "http://snapcopy.cc/download/a",
@@ -82,43 +103,72 @@ class ContractTest {
         }
     }
 
-    @Test fun namesPreserveUnicodeAndAvoidCollisions() {
-        assertEquals("café+1.jpg", outputFilename("attachment; filename=fallback.jpg; filename*=UTF-8''caf%C3%A9+1.jpg", "item"))
+    @Test
+    fun namesPreserveUnicodeAndAvoidCollisions() {
+        assertEquals(
+            "café+1.jpg",
+            outputFilename(
+                "attachment; filename=fallback.jpg; filename*=UTF-8''caf%C3%A9+1.jpg",
+                "item"
+            )
+        )
         val longName = "a".repeat(12_000) + ".txt"
         assertEquals(longName, outputFilename("attachment; filename=\"$longName\"", "item"))
-        assertEquals("semi;colon.pdf", outputFilename("attachment; filename=\"semi;colon.pdf\"", "item"))
-        assertEquals("safe.txt", outputFilename("attachment; filename=safe.txt; filename*=UTF-8''%ZZ", "item"))
+        assertEquals(
+            "semi;colon.pdf",
+            outputFilename("attachment; filename=\"semi;colon.pdf\"", "item")
+        )
+        assertEquals(
+            "safe.txt",
+            outputFilename("attachment; filename=safe.txt; filename*=UTF-8''%ZZ", "item")
+        )
         assertEquals("name.bin", outputFilename(null, "../name.bin"))
         assertEquals("download", outputFilename(null, ".."))
         assertEquals("a (2).pdf", availableName("a.pdf", setOf("a.pdf", "a (1).pdf")))
         assertEquals(".notes (1)", availableName(".notes", setOf(".notes")))
     }
 
-    @Test fun mosaicAndCoverFollowApiOrder() {
+    @Test
+    fun mosaicAndCoverFollowApiOrder() {
         val doc = TransferFile("doc", "notes.txt", 248, null)
         val files = listOf(doc) + listOf("a", "b", "wide", "wider", "last").map {
             TransferFile(it, "$it.jpg", 1, it)
         }
-        val shapes = mapOf("a" to .6f, "b" to .7f, "wide" to 1.4f, "wider" to 2f, "last" to 1f)
+        val shapes = files.drop(1).zip(listOf(.6f, .7f, 1.4f, 2f, 1f)).toMap()
+        val firstFailed = shapes + (files[1] to 0f)
         assertEquals("a", coverFile(files, shapes)?.encFilename)
-        assertEquals("b", coverFile(files, shapes + ("a" to 0f))?.encFilename)
-        val failedAspects = files.asSequence().map(TransferFile::encFilename).associateWith { 0f }
+        assertEquals("b", coverFile(files, firstFailed)?.encFilename)
+        val failedAspects = files.associateWith { 0f }
         assertNull(coverFile(files, failedAspects))
         val tiles = mosaic(files, shapes, 2)
         assertEquals(files, tiles.map(Tile::file))
         assertEquals(listOf(1, 1, 2, 2, 2, 2), tiles.map(Tile::span))
         assertEquals(1.6f, tiles[0].rowRatio, .001f)
         assertEquals(tiles[0].rowRatio, tiles[1].rowRatio, 0f)
-        val withFailedPreview = mosaic(files, shapes + ("a" to 0f), 3)
-        assertEquals(listOf(1, 1, 1), withFailedPreview.asSequence().take(3).map { (val span) -> span }.toList())
+        val withFailedPreview = mosaic(files, firstFailed, 3)
+        assertEquals(
+            listOf(1, 1, 1),
+            withFailedPreview.asSequence().take(3).map { (val span) -> span }.toList()
+        )
         assertEquals(2.7f, withFailedPreview[1].rowRatio, .001f)
-        assertEquals(listOf(1, 1, 1), mosaic(files.filter { (encFilename) -> encFilename in setOf("a","b","last") }, shapes, 3).map(Tile::span))
+        assertEquals(
+            listOf(1, 1, 1),
+            mosaic(
+                files.filter { (encFilename) -> encFilename in setOf("a", "b", "last") },
+                shapes,
+                3
+            ).map(Tile::span)
+        )
     }
 
-    @Test fun rejectsAmbiguousFileListsAndIgnoresExternalPreviews() = runBlocking {
+    @Test
+    fun rejectsAmbiguousFileListsAndIgnoresExternalPreviews() = runBlocking {
         MockWebServer().use { server ->
             server.start()
-            val api = TransferApi({ _, _, _, _, _, _ -> fail("Listing must not write files") }, server.url("/api/"))
+            val api = TransferApi(
+                { _, _, _, _, _, _ -> fail("Listing must not write files") },
+                server.url("/api/")
+            )
             val entry = """{"encFilename":"a","filename":"a.jpg"}"""
             for (entries in listOf(
                 "$entry,$entry", """{"encFilename":".."}""", """{"encFilename":" "}""",
@@ -128,7 +178,8 @@ class ContractTest {
                 val error = runCatching { api.list("batch", TransferRequests()) }.exceptionOrNull()
                 assertTrue(entries, error is InvalidTransferException)
             }
-            val remote = """{"encFilename":"b","thumbnailLargeUrl":"https://example.com/api/photo"}"""
+            val remote =
+                """{"encFilename":"b","thumbnailLargeUrl":"https://example.com/api/photo"}"""
             server.enqueue(MockResponse.Builder().body("""{"files":[$remote]}""").build())
             val file = api.list("batch", TransferRequests()).single()
             assertNull(file.thumbnailUrl)
@@ -136,7 +187,8 @@ class ContractTest {
         }
     }
 
-    @Test fun rejectsPartialResponsesAndUsesListedSizeForChunkedBodies() = runBlocking {
+    @Test
+    fun rejectsPartialResponsesAndUsesListedSizeForChunkedBodies() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse.Builder().code(206).body("abc").build())
             server.enqueue(MockResponse.Builder().code(204).build())
@@ -161,25 +213,33 @@ class ContractTest {
         }
     }
 
-    @Test fun folderListingsAreScopedToTheBatchAndDestination() {
+    @Test
+    fun folderListingsAreScopedToTheBatchAndDestination() {
         val batch = TransferRequests()
         val names = batch.folderNames("one") { mutableSetOf("a") }
         names.add("b")
-        assertEquals(setOf("a", "b"), batch.folderNames("one") { error("Unexpected second folder query") })
+        assertEquals(
+            setOf("a", "b"),
+            batch.folderNames("one") { error("Unexpected second folder query") })
         assertTrue(batch.folderNames("two") { mutableSetOf() }.isEmpty())
         batch.invalidateFolderNames()
         assertEquals(setOf("c"), batch.folderNames("two") { mutableSetOf("c") })
         assertTrue(TransferRequests().folderNames("two") { mutableSetOf() }.isEmpty())
     }
 
-    @Test fun realHttpPathsAndOriginalBytes() = runBlocking {
+    @Test
+    fun realHttpPathsAndOriginalBytes() = runBlocking {
         MockWebServer().use { server ->
-            val listing = """{"files":[{"encFilename":"ZmlsZQ","filename":"file","size":3,"thumbnailUrl":"/thumbnail/a%2Fb/ZmlsZQ","thumbnailLargeUrl":"/api/thumbnail-large/a%2Fb/ZmlsZQ"},{"encFilename":"old","filename":"old","thumbnailUrl":"/thumbnail/old"}]}"""
+            val listing =
+                """{"files":[{"encFilename":"ZmlsZQ","filename":"file","size":3,"expiresAt":"2026-12-15T10:15:00.456Z","thumbnailUrl":"/thumbnail/a%2Fb/ZmlsZQ","thumbnailLargeUrl":"/api/thumbnail-large/a%2Fb/ZmlsZQ"},{"encFilename":"old","filename":"old","thumbnailUrl":"/thumbnail/old"}]}"""
             val original = byteArrayOf(0, 12, -1)
             server.enqueue(MockResponse.Builder().body(listing).build())
             server.enqueue(
                 MockResponse.Builder()
-                    .addHeader("Content-Disposition", "attachment; filename*=UTF-8''r%C3%A9sum%C3%A9")
+                    .addHeader(
+                        "Content-Disposition",
+                        "attachment; filename*=UTF-8''r%C3%A9sum%C3%A9"
+                    )
                     .body(Buffer().write(original))
                     .build(),
             )
@@ -196,6 +256,8 @@ class ContractTest {
             val (item, legacyOnly) = api.list("a/b %", requests)
             assertEquals("${base}thumbnail-large/a%2Fb/ZmlsZQ", item.thumbnailUrl)
             assertNull(legacyOnly.thumbnailUrl)
+            assertEquals(java.time.Instant.parse("2026-12-15T10:15:00.456Z"), item.expiresAt)
+            assertNull(legacyOnly.expiresAt)
             api.save("a/b %", item, Destination.Downloads, requests) {}
             assertEquals(2, server.requestCount)
             assertEquals("/api/download/a%2Fb%20%25", server.takeRequest().target)

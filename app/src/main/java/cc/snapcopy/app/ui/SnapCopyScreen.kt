@@ -2,21 +2,49 @@ package cc.snapcopy.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -59,7 +87,7 @@ fun SnapCopyScreen(
   state: GalleryState,
   onBack: () -> Unit,
   onToggle: (String) -> Unit,
-  onDownload: () -> Unit,
+  onDownload: (retryFailed: Boolean) -> Unit,
   onFolder: () -> Unit,
   onScan: () -> Unit,
   onCancel: () -> Unit,
@@ -77,7 +105,26 @@ fun SnapCopyScreen(
 
   val failed = state.results.size - saved
 
-  Box(Modifier.fillMaxSize().background(Color.Black)) {
+  val refreshMessages = remember { SnackbarHostState() }
+
+  LaunchedEffect(state.refreshError, state.id) {
+
+    val message = state.refreshError ?: return@LaunchedEffect
+
+    if (refreshMessages.showSnackbar(
+        message,
+        actionLabel = "Retry",
+      ) == SnackbarResult.ActionPerformed
+    ) {
+      onRetryList()
+    }
+  }
+
+  Box(
+    Modifier
+      .fillMaxSize()
+      .background(Color.Black),
+  ) {
 
     if (showGallery) {
       key(state.id) {
@@ -107,49 +154,25 @@ fun SnapCopyScreen(
           onBack,
           onToggle,
           onFailure,
+          refreshing = state.refreshing,
+          listRevision = state.listRevision,
+          onRefresh = onRetryList,
         )
       }
     } else {
-      Column(
-        Modifier.align(Alignment.Center).safeDrawingPadding().padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-
-        Text(
-          "Snap Copy",
-          Modifier.semantics { heading() },
-          color = Color.White,
-          fontSize = 30.sp,
-          fontWeight = FontWeight.SemiBold,
-        )
-
-        if (state.loading) {
-          CircularProgressIndicator(Modifier.size(24.dp), color = Fuchsia)
-        } else {
-          Text(
-            state.listError ?: "Scan a Snap Copy QR code to open a transfer.",
-            color = Muted,
-            textAlign = TextAlign.Center,
-          )
-
-          if (state.listError != null) {
-            TextButton(onClick = onRetryList) { Text("Retry") }
-          }
-        }
-      }
+      TransferStatus(loading = state.loading, error = state.listError, onRetry = onRetryList)
     }
 
     Surface(
       modifier =
-        Modifier.align(Alignment.BottomEnd)
+        Modifier
+          .align(Alignment.BottomEnd)
           .windowInsetsPadding(
             WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
           )
           .padding(end = 12.dp, bottom = 8.dp),
       color = Charcoal.copy(alpha = .94f),
       shape = CircleShape,
-      border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = .14f)),
     ) {
 
       Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
@@ -166,9 +189,9 @@ fun SnapCopyScreen(
             } else {
               "Download"
             },
-            !state.locked && !scanBusy && (failed > 0 || state.selected.isNotEmpty()),
-            onDownload,
-          )
+            !state.locked && !scanBusy && !state.refreshing &&
+              (failed > 0 || state.selected.isNotEmpty()),
+          ) { onDownload(failed > 0) }
         }
 
         PillAction(
@@ -182,6 +205,14 @@ fun SnapCopyScreen(
       }
     }
 
+    SnackbarHost(
+      hostState = refreshMessages,
+      modifier = Modifier
+        .align(Alignment.BottomCenter)
+        .safeDrawingPadding()
+        .padding(bottom = 68.dp),
+    )
+
     state.progress?.let { ProgressDialog(it, onCancel) }
 
     state.notice?.let {
@@ -192,6 +223,67 @@ fun SnapCopyScreen(
         text = { Text(it) },
         confirmButton = { TextButton(onClick = onDismissNotice) { Text("Close") } },
       )
+    }
+  }
+}
+
+@Composable
+private fun TransferStatus(loading: Boolean, error: String?, onRetry: () -> Unit) {
+
+  BoxWithConstraints(Modifier.fillMaxSize()) {
+
+    val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+
+    val showScanInstruction = !loading && error == null
+
+    val expandedHeight = expandedCoverHeight(maxWidth, maxHeight, safeTop + 64.dp)
+
+    val headerHeight =
+      if (showScanInstruction) {
+        expandedHeight.coerceAtMost(maxHeight * .4f)
+      } else {
+        expandedHeight
+      }
+
+    Column(Modifier.fillMaxSize()) {
+
+      TransferCover(height = headerHeight, safeTop = safeTop)
+
+      Box(
+        modifier =
+          Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .windowInsetsPadding(
+              WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+            )
+            .padding(start = 24.dp, end = 24.dp, bottom = 64.dp),
+        contentAlignment = if (showScanInstruction) Alignment.TopCenter else Alignment.Center,
+      ) {
+
+        if (loading) {
+          CircularProgressIndicator(Modifier.size(24.dp), color = Fuchsia)
+        } else {
+          Column(
+            modifier = Modifier
+              .verticalScroll(rememberScrollState())
+              .padding(vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+
+            Text(
+              error ?: "Scan a Snap Copy QR code to open a transfer.",
+              color = Muted,
+              textAlign = TextAlign.Center,
+            )
+
+            if (error != null) {
+              TextButton(onClick = onRetry) { Text("Retry") }
+            }
+          }
+        }
+      }
     }
   }
 }
@@ -239,10 +331,16 @@ private fun ProgressDialog(progress: BatchProgress, cancel: () -> Unit) {
     Surface(shape = RoundedCornerShape(18.dp), color = Charcoal) {
 
       Column(
-        Modifier.fillMaxWidth().padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 8.dp),
+        Modifier
+          .fillMaxWidth()
+          .padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 8.dp),
       ) {
 
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+        Column(
+          Modifier
+            .weight(1f, fill = false)
+            .verticalScroll(rememberScrollState()),
+        ) {
 
           Text(
             "Downloading files",
@@ -277,7 +375,9 @@ private fun ProgressDialog(progress: BatchProgress, cancel: () -> Unit) {
 
           Spacer(Modifier.height(12.dp))
 
-          val bar = Modifier.fillMaxWidth().height(6.dp)
+          val bar = Modifier
+            .fillMaxWidth()
+            .height(6.dp)
 
           if (progress.fraction == null) {
             LinearProgressIndicator(modifier = bar, color = Fuchsia)

@@ -13,6 +13,8 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStream
+import java.time.Instant
+import java.time.format.DateTimeParseException
 import java.util.concurrent.TimeUnit
 
 internal class InvalidTransferException(cause: Throwable? = null) :
@@ -34,7 +36,8 @@ interface Transfers {
 /** One owner per list request or sequential batch. Cancel closes a blocked network read. */
 class TransferRequests {
 
-  @Volatile private var cancelled = false
+  @Volatile
+  private var cancelled = false
 
   private var active: Call? = null
 
@@ -171,6 +174,20 @@ class TransferApi(
       ?.toString()
   }
 
+  private fun JSONObject.timestamp(field: String): Instant? {
+
+    val value = opt(field) as? String ?: return null
+
+    return try {
+
+      Instant.parse(value)
+
+    } catch (_: DateTimeParseException) {
+
+      null
+    }
+  }
+
   override suspend fun list(id: String, requests: TransferRequests) =
     withContext(Dispatchers.IO) {
 
@@ -201,6 +218,7 @@ class TransferApi(
               (file.opt("filename") as? String)?.takeIf { it.isNotBlank() } ?: "download",
               file.optLong("size", -1).takeIf { it >= 0 },
               previewUrl(file.opt("thumbnailLargeUrl") as? String),
+              expiresAt = file.timestamp("expiresAt"),
             )
           }
 

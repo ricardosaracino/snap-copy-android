@@ -11,11 +11,13 @@ Snap Copy saves original files from [snapcopy.cc](https://snapcopy.cc/) to your 
 **Scan** and **Folder** are available before you open a transfer. **Download** appears only when a transfer contains files. Closing the scanner leaves your current transfer unchanged.
 
 | Android version      | Default save location                     | Change the location                                                                                                                                                                                          |
-| -------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+|----------------------|-------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Android 10 and newer | `Download/Snap Copy/`                     | Choose **Downloads** for `Download/` or **Browse folders** for another directory. Once you switch, the **Snap Copy** shortcut disappears. To return, use **Browse folders** to select `Download/Snap Copy/`. |
 | Android 8 and 9      | Choose a directory on the first download. | Tap **Folder** to choose a directory. Once you’ve chosen one, tap **Folder → Browse folders** to change it.                                                                                                  |
 
 The bundled QR scanner works offline and accepts only Snap Copy transfer links. Loading a transfer and downloading files require a connection. If loading fails, reconnect and tap **Retry** or scan the same code again.
+
+Pull down on the gallery to refresh the transfer and retry missing previews. Snap Copy also refreshes when you return to the app. Unchanged files keep their selections and download results. New files and replacements with a different size or expiry time start selected. Downloads skip files that expire before their turn. If a refresh fails, tap **Retry** in the gallery.
 
 The header shows the first image with a working preview in the transfer’s original order, even when the first file is a document. If the transfer is empty or all previews are unavailable, the header shows the bundled Snap Copy artwork. Wide photos fill a row and narrower photos share the available width. Every tile displays its filename. A file can still be saved if its preview is unavailable.
 
@@ -24,7 +26,7 @@ During a download, **Cancel** keeps completed files and removes partial output. 
 Keep the app open while downloading. The download dialog keeps the screen awake and dims it after 30 seconds without interaction. Touching the screen or using a key restores the previous brightness and restarts the timer. Finishing, cancelling, or leaving the app restores normal screen behavior.
 
 | Before download                                                                                                            | After download                                                                                                                                    |
-| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+|----------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
 | <img src="docs/screenshots/before-download.png" width="300" alt="Snap Copy gallery with six photos selected for download"> | <img src="docs/screenshots/after-download.png" width="300" alt="Snap Copy gallery scrolled down after saving all six photos, with zero failures"> |
 
 ## Development
@@ -57,7 +59,7 @@ The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Both lint repor
 
 - JVM tests cover transfer links, filenames, selection, progress and retries. MockWebServer exercises malformed lists, partial and chunked downloads, original bytes and cancellation during a blocked read. Robolectric checks launcher icons and first-save behavior on Android 8.
 - Device tests cover the bundled QR decoder, Scan button, app links, gallery layout, rotation, screen dimming, launcher icons and storage. The folder permission test opens the system picker in a temporary folder.
-- [Test the signed APK](docs/github-releases.md#verify-scanning-in-the-release-apk) to check camera permissions and scanning after release optimization. The six [sample photos](docs/assets/) can be used to compare downloaded files with the originals.
+- [Test the signed APK](docs/github-releases.md#verify-scanning-in-the-release-apk) to check camera permissions and scanning after release optimization. The six [sample photos](app/src/debug/res/drawable-nodpi/) can be used to compare downloaded files with the originals.
 
 For dependency reviews, run `.\gradlew.bat :app:dependencies --configuration releaseRuntimeClasspath` to see what ships in the app. Use `debugUnitTestRuntimeClasspath` and `debugAndroidTestRuntimeClasspath` for the test suites. Run `.\gradlew.bat :buildEnvironment` to see the build plugins and the patched libraries pinned in the root build script.
 
