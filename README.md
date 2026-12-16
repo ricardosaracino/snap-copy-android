@@ -29,7 +29,7 @@ Keep the app open while downloading. The download dialog keeps the screen awake 
 
 | Before download                                                                                                            | After download                                                                                                                                    |
 |----------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
-| <img src="docs/screenshots/before-download.png" width="300" alt="Snap Copy gallery with six photos selected for download"> | <img src="docs/screenshots/after-download.png" width="300" alt="Snap Copy gallery scrolled down after saving all six photos, with zero failures"> |
+| <img src="docs/screenshots/before-download.jpg" width="300" alt="Snap Copy gallery with six photos selected for download"> | <img src="docs/screenshots/after-download.jpg" width="300" alt="Snap Copy gallery scrolled down after saving all six photos, with zero failures"> |
 
 ## Development
 
