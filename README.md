@@ -1,6 +1,14 @@
 # Snap Copy for Android
 
+**[Open Snap Copy](https://snapcopy.cc/)** · [Receiving files](#receiving-files) ·
+[Development](#development) · [Build and test](#build-and-test) ·
+[GitHub APK](#github-release-apk) · [Play release and verified links](#play-release-and-verified-links) ·
+[Privacy Policy](#privacy-policy) · [License](#license)
+
 Snap Copy saves original files from [snapcopy.cc](https://snapcopy.cc/) to your Android phone. It runs on Android 8.0 or newer.
+
+| [![Snap Copy gallery with six photos selected and the Download button visible](./docs/screenshots/before-download.jpg)](./docs/screenshots/before-download.jpg) | [![Snap Copy gallery after downloading all six photos, showing six saved and zero failed](./docs/screenshots/after-download.jpg)](./docs/screenshots/after-download.jpg) |
+| :-------------------------------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------: |
 
 ## Receiving files
 
@@ -26,10 +34,6 @@ The header shows the first image with a working preview in the transfer’s orig
 During a download, **Cancel** keeps completed files and removes partial output. A file whose size differs from the transfer list gets a **Failed** badge. Tap the badge for the reason or **Retry failed** to download only the failed files. Cancelling a retry keeps unfinished files marked for retry. Rotating the phone preserves the active download.
 
 Keep the app open while downloading. The download dialog keeps the screen awake and dims it after 30 seconds without interaction. Touching the screen or using a key restores the previous brightness and restarts the timer. Finishing, cancelling, or leaving the app restores normal screen behavior.
-
-| Before download                                                                                                            | After download                                                                                                                                    |
-|----------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------|
-| <img src="docs/screenshots/before-download.jpg" width="300" alt="Snap Copy gallery with six photos selected for download"> | <img src="docs/screenshots/after-download.jpg" width="300" alt="Snap Copy gallery scrolled down after saving all six photos, with zero failures"> |
 
 ## Development
 
@@ -94,6 +98,14 @@ adb shell pm get-app-links cc.snapcopy.app
 ```
 
 On a Galaxy, scan a new transfer with the app closed, then scan a second transfer with the app open. Check **Open supported links** in the app settings. Test the same QR on a device without the app to verify browser fallback. Toggle **Apply palette to app icons** on a supported launcher to check both the brand icon and its monochrome lightning-bolt cutout. [App Links verification](https://developer.android.com/training/app-links/verify-applinks)
+
+## Privacy Policy
+
+Anyone with the transfer link or QR code can view previews and download the files while they’re available. Share the link or code only with the intended recipients.
+
+The Android app scans QR codes on your device. It connects to Snap Copy to load the file list, fetch previews and download the files you select. The app remembers your save folder. Files you save there remain available after the transfer expires.
+
+The [Snap Copy Privacy Policy](https://snapcopy.cc/privacy-policy) explains how the service stores and removes files and how to contact us with privacy questions.
 
 ## License
 

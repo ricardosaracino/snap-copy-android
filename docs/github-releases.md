@@ -38,8 +38,8 @@ adb install -r releases/latest/download/snapcopy.apk
 
 ## Publish on GitHub
 
-1. Commit and push the release source, including the version in `app/build.gradle.kts`, to [snapcopy-android](https://github.com/ricardosaracino/snapcopy-android).
-2. Open [Create a new release](https://github.com/ricardosaracino/snapcopy-android/releases/new). Tag that commit with `v` followed by `versionName` and include the version in the title. For example, use `v1.0.5` and `Snap Copy 1.0.5`.
+1. Commit and push the release source, including the version in `app/build.gradle.kts`, to [snap-copy-android](https://github.com/ricardosaracino/snap-copy-android).
+2. Open [Create a new release](https://github.com/ricardosaracino/snap-copy-android/releases/new). Tag that commit with `v` followed by `versionName` and include the version in the title. For example, use `v1.0.5` and `Snap Copy 1.0.5`.
 3. Copy the matching release notes into the description, such as [the 1.0.5 notes](releases/v1.0.5.md).
 4. Attach `releases/latest/download/snapcopy.apk` and `releases/latest/download/snapcopy.apk.sha256` from the project. GitHub uses their filenames, `snapcopy.apk` and `snapcopy.apk.sha256`, as the release asset names.
 5. Mark it as the latest release, leave the prerelease option unchecked, and publish.
@@ -48,10 +48,10 @@ adb install -r releases/latest/download/snapcopy.apk
 
 Once the GitHub release is published, use the permanent download link below.
 
-[Download for Android](https://github.com/ricardosaracino/snapcopy-android/releases/latest/download/snapcopy.apk)
+[Download for Android](https://github.com/ricardosaracino/snap-copy-android/releases/latest/download/snapcopy.apk)
 
 ```html
-<a href="https://github.com/ricardosaracino/snapcopy-android/releases/latest/download/snapcopy.apk">
+<a href="https://github.com/ricardosaracino/snap-copy-android/releases/latest/download/snapcopy.apk">
   Download for Android
 </a>
 ```

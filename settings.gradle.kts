@@ -26,6 +26,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "SnapCopy"
+rootProject.name = "snap-copy-android"
 
 include(":app")
