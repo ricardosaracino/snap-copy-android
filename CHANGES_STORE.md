@@ -1,0 +1,62 @@
+# Changelog
+
+## Unreleased
+
+## [1.0.9] - Draft
+
+<en-US>
+- See the splash screen while a transfer refreshes. Keep your place and selections for unchanged files.
+- On Android 13 and newer, Recent apps hides transfer previews.
+</en-US>
+
+## [1.0.8]
+
+<en-US>
+- Pull down on the gallery header to refresh from anywhere in the list.
+- See a confirmation after a successful refresh or retry.
+</en-US>
+
+## [1.0.7]
+
+<en-US>
+- Pull down to refresh files and retry missing previews. Transfers also refresh when you return.
+- Keep selections for unchanged files and skip expired downloads.
+- Retry a failed refresh without closing the gallery.
+</en-US>
+
+## [1.0.6]
+
+<en-US>
+- See the current save folder first, with a checkmark and its path when available.
+- Keep your folder choice if Android restarts the app during selection.
+</en-US>
+
+## [1.0.5]
+
+<en-US>
+- Scan QR codes offline and connect to load files.
+- Browse previews with less memory use.
+- See how many files you left unselected in the download summary.
+- Get clearer errors for duplicate files and incomplete downloads.
+- Cancel retries without losing track of unfinished files.
+</en-US>
+
+## [1.0.2]
+
+<en-US>
+- Tap a folder row to choose where files are saved. Each option shows its path.
+</en-US>
+
+## [1.0.1]
+
+<en-US>
+- Save directly to Downloads.
+- See larger previews when available.
+</en-US>
+
+## [1.0.0]
+
+<en-US>
+- Open a transfer link, preview files and download your selection.
+- Keep the screen awake during downloads with automatic dimming.
+</en-US>
