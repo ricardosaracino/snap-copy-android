@@ -94,7 +94,7 @@ class GalleryViewModel(
     }
   }
 
-  fun onForeground() {
+  fun onForeground(showSplash: Boolean = true) {
 
     removeExpiredFiles()
 
@@ -104,6 +104,11 @@ class GalleryViewModel(
       refreshAfterUnlock = current.id != null
     } else if (current.listError == null) {
       reload()
+
+      // Also cover a pull-to-refresh that was running when the app went into the background.
+      if (showSplash && mutable.value.refreshing) {
+        mutable.value = mutable.value.copy(loading = true)
+      }
     }
   }
 
@@ -209,7 +214,7 @@ class GalleryViewModel(
           mutable.value =
             if (keepGallery) {
               removeExpiredFiles()
-              mutable.value.copy(refreshing = false, refreshError = reason)
+              mutable.value.copy(loading = false, refreshing = false, refreshError = reason)
             } else {
               mutable.value.copy(loading = false, listError = reason)
             }

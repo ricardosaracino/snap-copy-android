@@ -44,6 +44,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -155,8 +156,11 @@ fun SnapCopyScreen(
       .background(Color.Black),
   ) {
 
+    // Restore the scroll position when the splash gives way to the same transfer.
+    val galleryState = key(state.id) { rememberSaveableStateHolder() }
+
     if (showGallery) {
-      key(state.id) {
+      galleryState.SaveableStateProvider("gallery") {
 
         val counts =
           when {
@@ -285,7 +289,9 @@ private fun TransferStatus(loading: Boolean, error: String?, onRetry: () -> Unit
             .weight(1f)
             .fillMaxWidth()
             .windowInsetsPadding(
-              WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+              WindowInsets.safeDrawing.only(
+                WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
+              ),
             )
             .padding(start = 24.dp, end = 24.dp, bottom = 64.dp),
         contentAlignment = if (showScanInstruction) Alignment.TopCenter else Alignment.Center,
@@ -424,7 +430,8 @@ private fun ProgressDialog(progress: BatchProgress, cancel: () -> Unit) {
           Spacer(Modifier.height(12.dp))
 
           Text(
-            "Downloading keeps your phone awake while this app is open. The screen dims after 30 seconds of inactivity. Touch to brighten.",
+            "Downloading keeps your phone awake while this app is open. " +
+              "The screen dims after 30 seconds of inactivity. Touch to brighten.",
             color = Muted,
             style = MaterialTheme.typography.bodySmall,
           )

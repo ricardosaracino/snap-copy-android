@@ -107,15 +107,33 @@ class GalleryViewModelTest {
         listFails = true
         model.onForeground()
         assertTrue(model.state.value.refreshing)
-        assertFalse(model.state.value.loading)
+        assertTrue(model.state.value.loading)
         assertEquals(listOf(files[2]), model.state.value.files)
         assertTrue(model.state.value.selected.isEmpty())
 
         dispatcher.scheduler.advanceUntilIdle()
         assertFalse(model.state.value.refreshing)
+        assertFalse(model.state.value.loading)
         assertNotNull(model.state.value.refreshError)
         assertNull(model.state.value.listError)
         assertEquals(listOf(files[2]), model.state.value.files)
+    }
+
+    @Test
+    fun returningDuringPullRefreshCoversOldFilesUntilTheListArrives() {
+        model.toggle("c")
+        listing = listOf(files[2])
+        model.reload()
+        assertFalse(model.state.value.loading)
+
+        model.onForeground()
+        assertTrue(model.state.value.loading)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(2, listCalls)
+        assertFalse(model.state.value.loading)
+        assertEquals(listing, model.state.value.files)
+        assertTrue(model.state.value.selected.isEmpty())
     }
 
     @Test

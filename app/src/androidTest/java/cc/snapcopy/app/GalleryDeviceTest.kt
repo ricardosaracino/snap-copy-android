@@ -307,6 +307,24 @@ class GalleryDeviceTest {
     }
 
     @Test
+    fun foregroundLoadingHidesGalleryAndRestoresScrollWhenReady() {
+        val files = List(60) { TransferFile("doc-$it", "$it.pdf", 10, null) }
+        val gallery = GalleryState(id = "docs", files = files)
+        val state = mutableStateOf(gallery)
+        showRefreshGallery(state) {}
+        compose.onNodeWithTag("gallery").performScrollToKey("doc-30")
+        val tile = compose.onNodeWithTag("tile-doc-30")
+        val top = tile.assertIsDisplayed().getUnclippedBoundsInRoot().top
+
+        compose.runOnIdle { state.value = gallery.copy(loading = true, refreshing = true) }
+        compose.onNodeWithTag("gallery").assertDoesNotExist()
+        compose.onNodeWithText("Download").assertDoesNotExist()
+
+        compose.runOnIdle { state.value = gallery.copy(listRevision = 1) }
+        assertEquals(top, tile.assertIsDisplayed().getUnclippedBoundsInRoot().top)
+    }
+
+    @Test
     fun gridDragScrollsBeforeItCanRefresh() {
         val files = List(60) { TransferFile("doc-$it", "$it.pdf", 10, null) }
         val state = mutableStateOf(GalleryState(id = "docs", files = files))
