@@ -21,8 +21,8 @@ android {
     // Android 16 is the Play target for this release.
     //noinspection OldTargetApi
     targetSdk = 36
-    versionCode = 11
-    versionName = "1.0.8"
+    versionCode = 12
+    versionName = "1.0.9"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
