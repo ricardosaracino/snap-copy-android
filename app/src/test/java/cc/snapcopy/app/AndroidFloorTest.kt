@@ -19,9 +19,10 @@ class AndroidFloorTest {
     @Test
     fun androidEightInflatesTheLauncherAndRequiresAFolder() = runBlocking {
         val application = RuntimeEnvironment.getApplication()
-        for (icon in listOf(R.mipmap.ic_launcher, R.mipmap.ic_launcher_round)) {
-            assertTrue(application.getDrawable(icon) is AdaptiveIconDrawable)
-        }
+        val icon = application.getDrawable(application.applicationInfo.icon)
+        assertTrue(icon is AdaptiveIconDrawable)
+        assertTrue((icon as AdaptiveIconDrawable).foreground != null)
+        assertTrue(icon.background != null)
         val storage = AndroidStorage(application)
         assertNull(storage.current)
         assertFalse(storage.writable(Destination.Downloads))

@@ -33,8 +33,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import cc.snapcopy.app.data.TransferFile
+import cc.snapcopy.app.data.TransferRequests
 import cc.snapcopy.app.ui.SnapCopyScreen
 import cc.snapcopy.app.ui.SnapCopyTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -66,6 +69,49 @@ class GalleryDeviceTest {
     }
 
     @Test
+    fun securePreviewRendersInBothTheCoverAndItsTile() {
+        val output = File.createTempFile("secure-preview", ".png", compose.activity.cacheDir)
+        writePhoto(output, 120, 60)
+        val bytes = output.readBytes()
+        var loads = 0
+        val image = TransferFile("image", "private.png", bytes.size.toLong(), null) {
+            loads++
+            bytes
+        }
+        val screen = mutableStateOf(GalleryState(id = "share", secure = true, files = listOf(image)))
+        showRefreshGallery(screen) {}
+        compose.waitUntil(10_000) {
+            val tile = compose.onNodeWithTag("tile-image").fetchSemanticsNode().size
+            kotlin.math.abs(tile.width - 2 * tile.height) <= 2
+        }
+        compose.onNodeWithTag("cover-image", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("tile-image").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, loads) }
+    }
+
+    @Test
+    fun secureCoverAndVisibleTileShareOneRequestAndCancelItWhenLocked() {
+        val requests = mutableListOf<TransferRequests>()
+        val image = TransferFile("secure", "private.png", 12, null) { request ->
+            requests.add(request)
+            awaitCancellation()
+        }
+        val screen = mutableStateOf(GalleryState(id = "share", secure = true, files = listOf(image)))
+        showRefreshGallery(screen) {}
+        compose.onNodeWithTag("tile-secure").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(1, requests.size)
+            requests.single().checkActive()
+            screen.value = GalleryState(id = "share", secure = true, keyPrompt = KeyPrompt())
+        }
+        compose.onNodeWithTag("tile-secure").assertDoesNotExist()
+        compose.runOnIdle {
+            val failure = runCatching { requests.single().checkActive() }.exceptionOrNull()
+            assertTrue(failure is CancellationException)
+        }
+    }
+
+    @Test
     fun orderedCoverFluidRowsCaptionsAndDocumentFallback() {
         val longName =
             "a-long-original-photo-name-that-must-ellipsize-while-remaining-accessible.jpg"
@@ -80,7 +126,7 @@ class GalleryDeviceTest {
             GalleryState(
                 id = "ui",
                 files = listed,
-                selected = listed.mapTo(mutableSetOf(), TransferFile::encFilename)
+                selected = listed.mapTo(mutableSetOf(), TransferFile::slug)
             ),
         )
         compose.setContent {
@@ -110,6 +156,7 @@ class GalleryDeviceTest {
         compose.waitUntil(10_000) {
             compose.onAllNodesWithTag("cover-a").fetchSemanticsNodes().isNotEmpty()
         }
+        compose.onNodeWithText("5 files · 5 selected").assertIsDisplayed()
         compose.onNodeWithTag("gallery").performScrollToKey("a")
         compose.onNodeWithTag("tile-a").performClick()
         compose.onNodeWithContentDescription(longName).assertExists()
@@ -130,9 +177,11 @@ class GalleryDeviceTest {
             screen.value = GalleryState(id = "docs", files = listOf(docs), selected = setOf("doc"))
         }
         compose.onNodeWithTag("brand-cover", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("1 file · 1 selected").assertDoesNotExist()
         compose.onNodeWithContentDescription("notes.pdf").assertExists()
         compose.runOnIdle { screen.value = GalleryState(id = "empty") }
         compose.onNodeWithTag("brand-cover", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("0 files", substring = true).assertDoesNotExist()
         compose.onNodeWithText("This transfer is empty.", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Download").assertDoesNotExist()
     }
@@ -318,6 +367,8 @@ class GalleryDeviceTest {
 
         compose.runOnIdle { state.value = gallery.copy(loading = true, refreshing = true) }
         compose.onNodeWithTag("gallery").assertDoesNotExist()
+        compose.onNodeWithTag("brand-cover", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("60 files", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Download").assertDoesNotExist()
 
         compose.runOnIdle { state.value = gallery.copy(listRevision = 1) }

@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -20,6 +21,11 @@ import java.io.InputStream
 class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
 
   private val resolver = context.contentResolver
+
+  override val deduplicator = Deduplicator(AndroidDuplicateStorage(resolver, context.packageName))
+
+  override val cleanupDestination: Destination?
+    get() = current?.cleanupLocation()
 
   private val preferences = context.getSharedPreferences("destination", Context.MODE_PRIVATE)
 
@@ -44,8 +50,7 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
 
       when (destination) {
         Destination.Downloads,
-        Destination.DownloadRoot,
-          -> Build.VERSION.SDK_INT >= 29
+        Destination.DownloadRoot -> Build.VERSION.SDK_INT >= 29
 
         is Destination.Folder ->
           runCatching { writableTree(destination.uri.toUri()) }.getOrDefault(defaultValue = false)
@@ -54,11 +59,13 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
 
   private fun writableTree(tree: Uri): Boolean {
 
-    return resolver.persistedUriPermissions.any { (it.uri == tree) && it.isWritePermission } &&
-      (resolver.query(root(tree), arrayOf(Document.COLUMN_FLAGS), null, null, null)?.use {
+    if (resolver.persistedUriPermissions.none { (it.uri == tree) && it.isWritePermission }) {
+      return false
+    }
 
-        it.moveToFirst() && ((it.getInt(0) and Document.FLAG_DIR_SUPPORTS_CREATE) != 0)
-      } == true)
+    return resolver.readColumn(root(tree), Document.COLUMN_FLAGS) { flags ->
+      moveToFirst() && (getInt(flags) and Document.FLAG_DIR_SUPPORTS_CREATE != 0)
+    } == true
   }
 
   private fun releaseGrant(tree: Uri) {
@@ -87,12 +94,7 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
           throw IOException("Choose a folder that allows new files.")
         }
 
-        // Release the previous grant only after the new URI is on disk.
-        @Suppress("UseKtx") val stored = preferences.edit().putString("tree", uri).commit()
-
-        if (!stored) {
-          throw IOException("Could not remember the selected folder.")
-        }
+        saveLocation(uri, previous)
 
       } catch (error: Exception) {
 
@@ -103,29 +105,32 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
         throw error
       }
 
-      if ((previous != null) && (previous != uri)) {
-        releaseGrant(previous.toUri())
-      }
-
       Destination.Folder(uri)
     }
 
-  override suspend fun rememberDownloads(atRoot: Boolean) =
+  override suspend fun rememberDownloads() =
     withContext(Dispatchers.IO) {
-
-      val previous = (current as? Destination.Folder)?.uri
-
-      @Suppress("UseKtx")
-      val stored = preferences.edit().remove("tree").putBoolean("downloadRoot", atRoot).commit()
-
-      if (!stored) {
-        throw IOException("Could not remember the selected folder.")
-      }
-
-      if (previous != null) {
-        releaseGrant(previous.toUri())
-      }
+      saveLocation(null, (current as? Destination.Folder)?.uri)
     }
+
+  @Suppress("UseKtx")
+  private fun saveLocation(uri: String?, previous: String?) {
+
+    val editor = preferences.edit()
+    if (uri == null) {
+      editor.remove("tree").putBoolean("downloadRoot", true)
+    } else {
+      editor.putString("tree", uri)
+    }
+
+    // Release the previous grant only after the new location is on disk.
+    if (!editor.commit()) {
+      throw IOException("Could not remember the selected folder.")
+    }
+    if ((previous != null) && (previous != uri)) {
+      releaseGrant(previous.toUri())
+    }
+  }
 
   private fun createDocument(
     folder: Destination.Folder,
@@ -145,18 +150,16 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
             DocumentsContract.getTreeDocumentId(tree),
           )
 
-        resolver.query(children, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
-          ?.use { cursor ->
-
-            val existing = HashSet<String>()
-
-            while (cursor.moveToNext()) {
-              requests.checkActive()
-              existing.add(cursor.getString(0))
-            }
-
-            existing
-          } ?: throw IOException("Could not read the selected folder.")
+        resolver.readColumn(children, Document.COLUMN_DISPLAY_NAME) { column ->
+          val existing = HashSet<String>()
+          while (moveToNext()) {
+            requests.checkActive()
+            val existingName = getString(column)
+              ?: throw IOException("Could not read a filename in the selected folder.")
+            existing.add(existingName)
+          }
+          existing
+        } ?: throw IOException("Could not read the selected folder.")
       }
 
     val displayName = availableName(name, names)
@@ -192,8 +195,7 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
       when (destination) {
         is Destination.Folder -> createDocument(destination, name, mime, requests)
         Destination.Downloads,
-        Destination.DownloadRoot,
-          -> {
+        Destination.DownloadRoot -> {
           if (Build.VERSION.SDK_INT < 29) {
             throw IOException("Choose a folder before saving on this device.")
           }
@@ -205,17 +207,7 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
 
               put(MediaStore.Downloads.MIME_TYPE, mime)
 
-              val subdirectory =
-                if (destination == Destination.DownloadRoot) {
-                  ""
-                } else {
-                  "Snap Copy/"
-                }
-
-              put(
-                MediaStore.Downloads.RELATIVE_PATH,
-                "${Environment.DIRECTORY_DOWNLOADS}/$subdirectory",
-              )
+              put(MediaStore.Downloads.RELATIVE_PATH, destination.downloadPath)
 
               put(MediaStore.Downloads.IS_PENDING, 1)
             }
@@ -291,21 +283,45 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
   }
 }
 
+internal val Destination.downloadPath: String
+  get() = when (this) {
+    Destination.Downloads -> "${Environment.DIRECTORY_DOWNLOADS}/Snap Copy/"
+    Destination.DownloadRoot -> "${Environment.DIRECTORY_DOWNLOADS}/"
+    is Destination.Folder -> error("A document tree has no MediaStore path.")
+  }
+
+// Only the system external storage provider defines "primary:" document IDs.
+internal fun Uri.primaryStoragePath(): String? {
+
+  if (authority != "com.android.externalstorage.documents" || !DocumentsContract.isTreeUri(this)) {
+    return null
+  }
+
+  val id = DocumentsContract.getTreeDocumentId(this)
+  return id.takeIf { it.startsWith("primary:") }?.removePrefix("primary:")?.trimEnd('/')
+}
+
 private fun root(tree: Uri): Uri =
   DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+
+// Providers may include extra columns even for a single-column projection.
+private inline fun <T> ContentResolver.readColumn(
+  uri: Uri,
+  column: String,
+  read: Cursor.(Int) -> T,
+): T? =
+  query(uri, arrayOf(column), null, null, null)?.use { cursor ->
+    val index = cursor.getColumnIndex(column)
+    if (index < 0) null else cursor.read(index)
+  }
 
 internal suspend fun ContentResolver.folderDisplayName(tree: Uri): String? =
   withContext(Dispatchers.IO) {
 
     try {
 
-      query(root(tree), arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { cursor ->
-
-        if (cursor.moveToFirst()) {
-          cursor.getString(0)?.takeIf { it.isNotBlank() }
-        } else {
-          null
-        }
+      readColumn(root(tree), Document.COLUMN_DISPLAY_NAME) { column ->
+        if (moveToFirst()) getString(column)?.takeIf { it.isNotBlank() } else null
       }
 
     } catch (_: RuntimeException) {

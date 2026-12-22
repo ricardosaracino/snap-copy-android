@@ -22,14 +22,25 @@ android {
     //noinspection OldTargetApi
     targetSdk = 36
     versionCode = 12
-    versionName = "1.0.9"
+    versionName = "2.0.0"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
   buildFeatures { compose = true }
 
-  // AndroidX distributes this library with symbols already stripped for all four ABIs.
-  packaging.jniLibs.keepDebugSymbols += "**/libandroidx.graphics.path.so"
+  packaging.jniLibs {
+
+    // AndroidX distributes this library with symbols already stripped for all four ABIs.
+    keepDebugSymbols += "**/libandroidx.graphics.path.so"
+
+    // JNA also bundles legacy ABIs for which neither libsodium nor the QR decoder ships.
+    excludes += setOf(
+      "**/armeabi/libjnidispatch.so",
+      "**/mips/libjnidispatch.so",
+      "**/mips64/libjnidispatch.so",
+    )
+  }
+
   testOptions.unitTests.isIncludeAndroidResources = true
 
   compileOptions {
@@ -73,6 +84,10 @@ dependencies {
   implementation("io.coil-kt.coil3:coil-compose:3.7.0")
   implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
   implementation("com.squareup.okhttp3:okhttp:$okhttpVersion")
+
+  // Secure Share v2 uses the same libsodium primitives as the web client.
+  implementation("com.goterl:lazysodium-android:5.2.0@aar")
+  implementation("net.java.dev.jna:jna:5.17.0@aar")
 
   val cameraXVersion = "1.7.0"
 

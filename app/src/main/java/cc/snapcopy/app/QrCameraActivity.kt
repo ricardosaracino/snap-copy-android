@@ -37,13 +37,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import cc.snapcopy.app.data.transferId
+import cc.snapcopy.app.data.transferLink
 import cc.snapcopy.app.ui.QrCameraPreview
 import cc.snapcopy.app.ui.SnapCopyTheme
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 
-internal const val SCANNED_TRANSFER_ID = "cc.snapcopy.app.SCANNED_TRANSFER_ID"
+internal const val SCANNED_LINK = "cc.snapcopy.app.SCANNED_LINK"
 
 class QrCameraActivity : ComponentActivity() {
 
@@ -103,12 +103,12 @@ class QrCameraActivity : ComponentActivity() {
                   return@codes
                 }
 
-                val id = codes.firstNotNullOfOrNull(::transferId)
+                val link = codes.firstOrNull { transferLink(it) != null }
 
-                if (id == null) {
+                if (link == null) {
                   invalidCode = true
                 } else {
-                  setResult(RESULT_OK, Intent().putExtra(SCANNED_TRANSFER_ID, id))
+                  setResult(RESULT_OK, Intent().putExtra(SCANNED_LINK, link))
                   finish()
                 }
               },

@@ -1,9 +1,12 @@
 package cc.snapcopy.app
 
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.drawable.toBitmap
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
@@ -11,11 +14,14 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import cc.snapcopy.app.data.Deduplicator
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.FolderAccess
 import cc.snapcopy.app.data.TransferFile
+import cc.snapcopy.app.data.TransferLink
 import cc.snapcopy.app.data.TransferRequests
 import cc.snapcopy.app.data.Transfers
+import cc.snapcopy.app.ui.Fuchsia
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -58,6 +64,28 @@ class LifecycleDeviceTest {
     }
 
     @Test
+    fun secureLinkStaysLockedAfterRecreation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val id = "00000000-0000-4000-8000-000000000001"
+        val link = Intent(
+            Intent.ACTION_VIEW,
+            "https://snapcopy.cc/secure/download/$id".toUri(),
+            context,
+            MainActivity::class.java,
+        )
+        ActivityScenario.launch<MainActivity>(link).use { scenario ->
+            scenario.recreate()
+            scenario.onActivity {
+                val state = ViewModelProvider(it)[GalleryViewModel::class.java].state.value
+                assertEquals(id, state.id)
+                assertEquals(true, state.secure)
+                assertEquals(KeyPrompt(), state.keyPrompt)
+                assertEquals(emptyList<TransferFile>(), state.files)
+            }
+        }
+    }
+
+    @Test
     fun recreationKeepsATransferOpenedAfterTheOriginalLink() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val original = Intent(
@@ -68,7 +96,7 @@ class LifecycleDeviceTest {
         )
         ActivityScenario.launch<MainActivity>(original).use { scenario ->
             scenario.onActivity {
-                ViewModelProvider(it)[GalleryViewModel::class.java].open("scanned-transfer")
+                ViewModelProvider(it)[GalleryViewModel::class.java].open(TransferLink("scanned-transfer"))
             }
             scenario.recreate()
             scenario.onActivity {
@@ -103,16 +131,19 @@ class LifecycleDeviceTest {
         }
         val folders = object : FolderAccess {
             override val current = Destination.Folder("test")
+            override val deduplicator: Deduplicator get() = error("Unexpected cleanup")
             override suspend fun writable(destination: Destination) = true
             override suspend fun remember(uri: String) = Destination.Folder(uri)
-            override suspend fun rememberDownloads(atRoot: Boolean) = Unit
+            override suspend fun rememberDownloads() = Unit
         }
-        val factory = viewModelFactory { initializer { GalleryViewModel(api, folders) } }
+        val factory = viewModelFactory {
+            initializer { GalleryViewModel(api, folders, { error("Unexpected secure transfer") }) }
+        }
         lateinit var original: GalleryViewModel
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity {
                 original = ViewModelProvider(it, factory)[GalleryViewModel::class.java]
-                original.open("rotation")
+                original.open(TransferLink("rotation"))
             }
             withTimeout(10.seconds) { original.state.first { (val files) -> files.isNotEmpty() } }
             scenario.onActivity { original.download() }
@@ -125,16 +156,20 @@ class LifecycleDeviceTest {
                 restored.download()
             }
             finish.complete(Unit)
-            withTimeout(10.seconds) { original.state.first { (val results) -> results[file.encFilename] == SaveResult.Saved } }
+            withTimeout(10.seconds) { original.state.first { (val results) -> results[file.slug] == SaveResult.Saved } }
             assertEquals(1, calls.get())
         }
     }
 
     @Test
-    fun packagedIconProvidesTheSystemMonochromeLayer() {
+    fun packagedIconMatchesTheAppAccentAndSupportsThemedIcons() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val icon = context.getDrawable(context.applicationInfo.icon) as AdaptiveIconDrawable
-        assertNotNull(icon.foreground)
+        val foreground = requireNotNull(icon.foreground).toBitmap(width = 108, height = 108)
+
+        // Sample the front card and the bolt cutout in the launcher's 108-unit viewport.
+        assertEquals(Fuchsia.toArgb(), foreground.getPixel(44, 54))
+        assertEquals(Color.TRANSPARENT, foreground.getPixel(54, 54))
         if (Build.VERSION.SDK_INT >= 33) assertNotNull(icon.monochrome)
     }
 }

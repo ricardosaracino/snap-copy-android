@@ -3,3 +3,14 @@
 -keep class com.google.mlkit.** implements com.google.firebase.components.ComponentRegistrar {
   public <init>();
 }
+
+# JNA resolves native functions and secretstream structure fields by name.
+-keep class com.sun.jna.* { *; }
+-keep class com.goterl.lazysodium.Sodium { native <methods>; }
+-keep class com.goterl.lazysodium.interfaces.SecretStream$State { *; }
+
+# Only JNA's desktop window helpers reference these types. Android uses direct native calls.
+-dontwarn java.awt.Component
+-dontwarn java.awt.GraphicsEnvironment
+-dontwarn java.awt.HeadlessException
+-dontwarn java.awt.Window

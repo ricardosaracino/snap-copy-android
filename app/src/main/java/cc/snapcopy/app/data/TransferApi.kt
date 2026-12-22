@@ -129,49 +129,63 @@ fun interface OriginalWriter {
   )
 }
 
-class TransferApi(
+internal val apiBase = "https://snapcopy.cc/api/v2/".toHttpUrl()
+
+/** Both modes use the same HTTP, cancellation, progress and destination handling. */
+abstract class TransferApi(
   private val writer: OriginalWriter,
-  private val base: HttpUrl = "https://snapcopy.cc/api/".toHttpUrl(),
+  protected val base: HttpUrl,
 ) : Transfers {
 
   private companion object {
 
-    val http = OkHttpClient.Builder().readTimeout(30, TimeUnit.SECONDS).build()
+    val http = OkHttpClient.Builder()
+      .followRedirects(followRedirects = false)
+      .readTimeout(30, TimeUnit.SECONDS)
+      .build()
   }
 
-  private fun downloadUrl(id: String): HttpUrl.Builder {
+  protected class Original(val name: String, val length: Long?, val input: InputStream)
+
+  protected abstract fun entry(
+    id: String,
+    slug: String,
+    file: JSONObject,
+    expiresAt: Instant?,
+  ): TransferFile
+
+  protected abstract fun original(
+    id: String,
+    file: TransferFile,
+    response: Response,
+    requests: TransferRequests,
+  ): Original
+
+  protected open fun checkAccess(id: String) = Unit
+
+  protected open fun received(response: Response) = Unit
+
+  protected fun <T> get(
+    requests: TransferRequests,
+    route: String,
+    id: String,
+    slug: String? = null,
+    read: (Response) -> T,
+  ): T {
 
     require(id.isTransferKey())
 
-    return base.newBuilder().addPathSegment("download").addPathSegment(id)
-  }
-
-  private fun previewUrl(path: String?): String? {
-
-    if (path.isNullOrBlank() || path.startsWith("//")) {
-      return null
+    val url = base.newBuilder().addPathSegment(route).addPathSegment(id)
+    if (slug != null) {
+      require(slug.isTransferKey())
+      url.addPathSegment(slug)
     }
 
-    val url =
-      base.resolve(
-        if (path.startsWith(base.encodedPath)) {
-          path
-        } else {
-          path.removePrefix("/")
-        },
-      ) ?: return null
-
-    return url
-      .takeIf {
-
-        (it.scheme == base.scheme) &&
-          (it.host == base.host) &&
-          (it.port == base.port) &&
-          it.username.isEmpty() &&
-          it.password.isEmpty() &&
-          it.encodedPath.startsWith(base.encodedPath)
-      }
-      ?.toString()
+    val request = Request.Builder().url(url.build()).build()
+    return requests.execute(http.newCall(request)) { response ->
+      received(response)
+      read(response)
+    }
   }
 
   private fun JSONObject.timestamp(field: String): Instant? {
@@ -188,79 +202,48 @@ class TransferApi(
     }
   }
 
-  override suspend fun list(id: String, requests: TransferRequests) =
+  final override suspend fun list(id: String, requests: TransferRequests) =
     withContext(Dispatchers.IO) {
 
-      val request = Request.Builder().url(downloadUrl(id).build()).build()
-
-      requests.execute(http.newCall(request)) { response ->
-
+      checkAccess(id)
+      get(requests, "download", id) { response ->
         try {
 
           val files = JSONObject(response.body.string()).getJSONArray("files")
-
-          val keys = HashSet<String>(files.length())
+          val slugs = HashSet<String>(files.length())
 
           List(files.length()) { index ->
-
             requests.checkActive()
-
             val file = files.getJSONObject(index)
+            val slug = file.opt("slug") as? String
 
-            val key = file.opt("encFilename") as? String
-
-            if (key == null || !key.isTransferKey() || !keys.add(key)) {
+            if (slug == null || !slug.isTransferKey() || !slugs.add(slug)) {
               throw InvalidTransferException()
             }
 
-            TransferFile(
-              key,
-              (file.opt("filename") as? String)?.takeIf { it.isNotBlank() } ?: "download",
-              file.optLong("size", -1).takeIf { it >= 0 },
-              previewUrl(file.opt("thumbnailLargeUrl") as? String),
-              expiresAt = file.timestamp("expiresAt"),
-            )
+            entry(id, slug, file, file.timestamp("expiresAt"))
           }
 
         } catch (error: JSONException) {
-
           throw InvalidTransferException(error)
         }
       }
     }
 
-  override suspend fun save(
+  final override suspend fun save(
     id: String,
     file: TransferFile,
     destination: Destination,
     requests: TransferRequests,
     progress: (bytes: Long) -> Unit,
-  ) =
-    withContext(Dispatchers.IO) {
+  ) = withContext(Dispatchers.IO) {
 
-      require(file.encFilename.isTransferKey())
-
-      val request =
-        Request.Builder().url(downloadUrl(id).addPathSegment(file.encFilename).build()).build()
-
-      requests.execute(http.newCall(request)) { response ->
-
-        val name = outputFilename(response.header("Content-Disposition"), file.filename)
-
-        val length = response.body.contentLength().takeIf { it >= 0 }
-
-        if (length != null && file.size != null && length != file.size) {
-          throw IOException("The download size differs from the file list. Try again.")
-        }
-
-        writer.write(
-          destination,
-          name,
-          response.body.byteStream(),
-          length ?: file.size,
-          requests,
-          progress,
-        )
+    checkAccess(id)
+    get(requests, "download", id, file.slug) { response ->
+      val content = original(id, file, response, requests)
+      content.input.use { input ->
+        writer.write(destination, content.name, input, content.length, requests, progress)
       }
     }
+  }
 }

@@ -5,11 +5,12 @@ import java.net.URLDecoder
 import java.time.Instant
 
 data class TransferFile(
-  val encFilename: String,
+  val slug: String,
   val filename: String,
   val size: Long?,
   val thumbnailUrl: String?,
   val expiresAt: Instant? = null,
+  val securePreview: (suspend (TransferRequests) -> ByteArray)? = null,
 )
 
 internal fun TransferFile.isExpired(now: Instant): Boolean = expiresAt?.let { it <= now } == true
@@ -17,7 +18,11 @@ internal fun TransferFile.isExpired(now: Instant): Boolean = expiresAt?.let { it
 internal fun String.isTransferKey(): Boolean =
   isNotBlank() && this != "." && this != ".." && none { it.isISOControl() }
 
-fun transferId(link: String?): String? {
+data class TransferLink(val id: String, val secure: Boolean = false)
+
+private val secureId = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+fun transferLink(link: String?): TransferLink? {
 
   val uri = link?.let { runCatching { URI(it) }.getOrNull() } ?: return null
 
@@ -30,15 +35,20 @@ fun transferId(link: String?): String? {
     return null
   }
 
-  val prefix = "/download/"
-
   val path = uri.rawPath ?: return null
+  val secure = path.startsWith("/secure/download/")
+  val prefix = if (secure) "/secure/download/" else "/download/"
 
   if (!path.startsWith(prefix) || path.indexOf('/', prefix.length) >= 0) {
     return null
   }
 
-  return uri.path.substring(prefix.length).takeIf { it.isTransferKey() }
+  val id = uri.path.substring(prefix.length)
+  if (secure) {
+    return id.lowercase().takeIf(secureId::matches)?.let { TransferLink(it, secure = true) }
+  }
+
+  return id.takeIf { it.isTransferKey() }?.let { TransferLink(it) }
 }
 
 private val attachmentParameter =
@@ -89,9 +99,14 @@ interface FolderAccess {
 
   val current: Destination?
 
+  val cleanupDestination: Destination?
+    get() = current
+
+  val deduplicator: Deduplicator
+
   suspend fun writable(destination: Destination): Boolean
 
   suspend fun remember(uri: String): Destination.Folder
 
-  suspend fun rememberDownloads(atRoot: Boolean)
+  suspend fun rememberDownloads()
 }

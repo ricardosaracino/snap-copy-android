@@ -33,7 +33,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -41,12 +40,15 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -82,12 +84,13 @@ import androidx.compose.ui.unit.sp
 import cc.snapcopy.app.R
 import cc.snapcopy.app.SaveResult
 import cc.snapcopy.app.data.TransferFile
+import cc.snapcopy.app.data.TransferRequests
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import kotlinx.coroutines.CancellationException
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TransferGallery(
   files: List<TransferFile>,
@@ -108,14 +111,16 @@ internal fun TransferGallery(
 
   val aspects = remember { mutableStateMapOf<TransferFile, Float>() }
 
-  // Capture only older failures. A new request can finish before a launched effect runs.
-  val stalePreviews =
-    remember(listRevision) {
-      val current = files.toHashSet()
-      aspects.filter { (it.value == 0f) || (it.key !in current) }.keys
-    }
+  // Retry failures on a successful refresh, including when the file list is unchanged.
+  val failed = remember(listRevision) { aspects.filterValues { it == 0f }.keys }
+  LaunchedEffect(listRevision) { failed.forEach(aspects::remove) }
 
-  LaunchedEffect(listRevision) { stalePreviews.forEach(aspects::remove) }
+  // A secure file can expire between refreshes. Drop its preview callback with its aspect.
+  LaunchedEffect(files) {
+    if (aspects.isNotEmpty()) {
+      aspects.keys.retainAll(files.toHashSet())
+    }
+  }
 
   val onAspect: (TransferFile, Float) -> Unit =
     remember(aspects) {
@@ -199,6 +204,7 @@ internal fun TransferGallery(
     val tiles by remember(files, columns) { derivedStateOf { mosaic(files, aspects, columns) } }
 
     val cover by remember(files) { derivedStateOf { coverFile(files, aspects) } }
+    val coverPreview = rememberSecurePreview(cover, onAspect)
 
     val seam = with(density) { 1.toDp() }
 
@@ -210,7 +216,8 @@ internal fun TransferGallery(
     Column(Modifier.fillMaxSize()) {
 
       TransferCover(
-        height = expanded - ((expanded - compact) * collapse),
+        height = expanded,
+        collapsedHeight = compact,
         safeTop = safeTop,
         modifier = Modifier
           .testTag("gallery-header")
@@ -220,9 +227,10 @@ internal fun TransferGallery(
             enabled = !locked,
           ),
         file = cover,
+        sharedPreview = coverPreview,
         counts = counts,
         locked = locked,
-        collapse = collapse,
+        collapseFraction = { collapse },
         onBack = onBack,
         onAspect = onAspect,
       )
@@ -239,7 +247,7 @@ internal fun TransferGallery(
       ) {
 
         if (tiles.isEmpty()) {
-          item(span = { GridItemSpan(maxLineSpan) }) {
+          item(key = 0, contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
 
             Text(
               "This transfer is empty. Its files may have expired or been removed.",
@@ -254,7 +262,8 @@ internal fun TransferGallery(
 
         items(
           tiles,
-          key = { (file) -> file.encFilename },
+          key = { (file) -> file.slug },
+          contentType = { "file" },
           span = { (val span) -> GridItemSpan(span) },
         ) { (val file, val rowRatio) ->
 
@@ -264,12 +273,13 @@ internal fun TransferGallery(
             file,
             file.hasPreview(aspects),
             Modifier.height(height),
-            file.encFilename in selected,
-            results[file.encFilename],
+            file.slug in selected,
+            results[file.slug],
             locked,
             onAspect,
             onToggle,
             onFailure,
+            sharedPreview = if (file == cover) coverPreview else null,
           )
         }
       }
@@ -311,20 +321,59 @@ internal fun TransferGallery(
   }
 }
 
+// The cover and its tile share one request. Other previews live only as long as their tile.
+@Composable
+private fun rememberSecurePreview(
+  file: TransferFile?,
+  onAspect: (TransferFile, Float) -> Unit,
+): State<ByteArray?>? {
+
+  val load = file?.securePreview ?: return null
+  val requests = remember(file) { TransferRequests() }
+  val bytes = remember(file) { mutableStateOf<ByteArray?>(null) }
+
+  DisposableEffect(requests) {
+    onDispose { requests.cancel() }
+  }
+
+  LaunchedEffect(requests) {
+    try {
+      bytes.value = load(requests)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      onAspect(file, 0f)
+    }
+  }
+  return bytes
+}
+
 @Composable
 private fun Preview(
   file: TransferFile,
   modifier: Modifier,
   onAspect: (TransferFile, Float) -> Unit,
+  sharedPreview: State<ByteArray?>?,
 ) {
 
   val context = LocalContext.current
+  val securePreview = sharedPreview ?: rememberSecurePreview(file, onAspect)
+  val data: Any = if (securePreview == null) {
+    file.thumbnailUrl ?: return
+  } else {
+    securePreview.value ?: return
+  }
 
   val request =
-    remember(file, context) {
+    remember(file, context, data) {
 
       ImageRequest.Builder(context)
-        .data(file.thumbnailUrl)
+        .data(data)
+        .apply {
+          if (securePreview != null) {
+            memoryCachePolicy(CachePolicy.DISABLED)
+          }
+        }
         .memoryCacheKeyExtra("size", file.size?.toString())
         .memoryCacheKeyExtra("expiresAt", file.expiresAt?.toString())
         .diskCachePolicy(CachePolicy.DISABLED)
@@ -365,27 +414,33 @@ internal fun TransferCover(
   file: TransferFile? = null,
   counts: String? = null,
   locked: Boolean = false,
-  collapse: Float = 0f,
+  collapsedHeight: Dp = height,
+  collapseFraction: () -> Float = { 0f },
+  sharedPreview: State<ByteArray?>? = null,
   onBack: (() -> Unit)? = null,
   onAspect: (TransferFile, Float) -> Unit = { _, _ -> },
 ) {
 
+  // Read scroll state here so dragging the header doesn't recompose the grid.
+  val collapse = collapseFraction()
   Box(
     modifier
       .fillMaxWidth()
-      .height(height)
+      .height(height - (height - collapsedHeight) * collapse)
       .background(Color(0xFF09090B)),
   ) {
 
     if (file != null) {
-      key(file.encFilename) {
+      // A replacement can keep its slug and URL. Restart the preview for the new file.
+      key(file) {
 
         Preview(
           file,
           Modifier
             .fillMaxSize()
-            .testTag("cover-${file.encFilename}"),
+            .testTag("cover-${file.slug}"),
           onAspect,
+          sharedPreview,
         )
       }
     } else {
@@ -402,17 +457,14 @@ internal fun TransferCover(
       )
     }
 
-    Box(
-      Modifier
-        .fillMaxSize()
-        .background(
-          Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = .2f),
-            .52f to Color.Transparent,
-            1f to Color.Black.copy(alpha = .90f),
-          ),
-        ),
-    )
+    val shade = remember {
+      Brush.verticalGradient(
+        0f to Color.Black.copy(alpha = .2f),
+        .52f to Color.Transparent,
+        1f to Color.Black.copy(alpha = .90f),
+      )
+    }
+    Box(Modifier.fillMaxSize().background(shade))
 
     if (onBack != null) {
       IconButton(
@@ -452,7 +504,9 @@ internal fun TransferCover(
           maxLines = 1,
         )
 
-        Text(counts, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Normal)
+        if (file != null) {
+          Text(counts, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Normal)
+        }
       }
     }
   }
@@ -469,9 +523,10 @@ private fun FileTile(
   onAspect: (TransferFile, Float) -> Unit,
   onToggle: (String) -> Unit,
   onFailure: (String) -> Unit,
+  sharedPreview: State<ByteArray?>?,
 ) {
 
-  val key = file.encFilename
+  val key = file.slug
 
   val action =
     when (result) {
@@ -490,17 +545,11 @@ private fun FileTile(
       SaveResult.Saved -> Modifier
     }
 
-  val description =
-    when (result) {
-      SaveResult.Saved -> "Saved"
-      is SaveResult.Failed -> "Failed"
-      null ->
-        if (selected) {
-          "Selected"
-        } else {
-          "Not selected"
-        }
-    }
+  val description = when (result) {
+    SaveResult.Saved -> "Saved"
+    is SaveResult.Failed -> "Failed"
+    null -> if (selected) "Selected" else "Not selected"
+  }
 
   Box(
     modifier
@@ -517,7 +566,9 @@ private fun FileTile(
   ) {
 
     if (hasPreview) {
-      Preview(file, Modifier.fillMaxSize(), onAspect)
+      key(file) {
+        Preview(file, Modifier.fillMaxSize(), onAspect, sharedPreview)
+      }
     } else {
       Icon(
         painterResource(R.drawable.ic_file),
@@ -529,14 +580,15 @@ private fun FileTile(
       )
     }
 
+    val shade = remember {
+      Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f)))
+    }
     Box(
       Modifier
         .fillMaxWidth()
         .height(46.dp)
         .align(Alignment.BottomCenter)
-        .background(
-          Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f))),
-        ),
+        .background(shade),
     )
 
     Text(
@@ -553,16 +605,17 @@ private fun FileTile(
       overflow = TextOverflow.Ellipsis,
     )
 
-    Box(
-      Modifier
-        .align(Alignment.TopEnd)
-        .padding(8.dp),
-    ) { Marker(result, selected) }
+    Marker(result, selected, description, Modifier.align(Alignment.TopEnd).padding(8.dp))
   }
 }
 
 @Composable
-private fun Marker(result: SaveResult?, selected: Boolean) {
+private fun Marker(
+  result: SaveResult?,
+  selected: Boolean,
+  description: String,
+  modifier: Modifier,
+) {
 
   if (result == null) {
     val decoration =
@@ -575,7 +628,7 @@ private fun Marker(result: SaveResult?, selected: Boolean) {
       }
 
     Box(
-      Modifier
+      modifier
         .size(24.dp)
         .then(decoration),
       contentAlignment = Alignment.Center,
@@ -588,15 +641,10 @@ private fun Marker(result: SaveResult?, selected: Boolean) {
   } else {
     val failed = result is SaveResult.Failed
 
-    val color =
-      if (failed) {
-        Amber
-      } else {
-        Color.White
-      }
+    val color = if (failed) Amber else Color.White
 
     Row(
-      Modifier
+      modifier
         .clip(CircleShape)
         .background(Charcoal.copy(alpha = .90f))
         .border(1.dp, color.copy(alpha = .22f), CircleShape)
@@ -606,27 +654,13 @@ private fun Marker(result: SaveResult?, selected: Boolean) {
     ) {
 
       Icon(
-        painterResource(
-          if (failed) {
-            R.drawable.ic_warning
-          } else {
-            R.drawable.ic_check
-          },
-        ),
+        painterResource(if (failed) R.drawable.ic_warning else R.drawable.ic_check),
         null,
         Modifier.size(15.dp),
         tint = color,
       )
 
-      Text(
-        if (failed) {
-          "Failed"
-        } else {
-          "Saved"
-        },
-        color = color,
-        fontSize = 12.sp,
-      )
+      Text(description, color = color, fontSize = 12.sp)
     }
   }
 }

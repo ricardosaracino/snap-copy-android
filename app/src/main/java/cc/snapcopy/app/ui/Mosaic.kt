@@ -4,7 +4,7 @@ import cc.snapcopy.app.data.TransferFile
 
 /** A zero aspect records a failed decode. An unmeasured thumbnail can still load. */
 internal fun TransferFile.hasPreview(aspects: Map<TransferFile, Float>): Boolean =
-  (thumbnailUrl != null) && (aspects[this] != 0f)
+  (thumbnailUrl != null || securePreview != null) && (aspects[this] != 0f)
 
 internal fun coverFile(
   files: List<TransferFile>,
@@ -43,7 +43,7 @@ internal fun mosaic(
 
   files.forEachIndexed { index, file ->
 
-    val ratio = if (file.thumbnailUrl == null) {
+    val ratio = if (file.thumbnailUrl == null && file.securePreview == null) {
       1f
     } else {
       when (val measured = aspects[file]) {

@@ -3,7 +3,7 @@ package cc.snapcopy.app
 import android.graphics.BitmapFactory
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import cc.snapcopy.app.data.transferId
+import cc.snapcopy.app.data.transferLink
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -39,10 +39,10 @@ class BundledQrDecoderDeviceTest {
                 }
             }
 
-            assertEquals("local-scanner-check", transferId(read("valid")))
+            assertEquals("local-scanner-check", transferLink(read("valid"))?.id)
             val unrelated = read("invalid")
             assertEquals("https://example.com/unrelated", unrelated)
-            assertNull(transferId(unrelated))
+            assertNull(transferLink(unrelated))
         }
     }
 }

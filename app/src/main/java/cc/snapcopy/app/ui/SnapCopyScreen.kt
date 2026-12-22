@@ -2,6 +2,7 @@ package cc.snapcopy.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,6 +37,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -51,6 +54,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -65,7 +71,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 
-internal val Fuchsia = Color(0xFFE879F9)
+internal val Fuchsia = Color(0xFFED6AFF)
 
 internal val Charcoal = Color(0xFF18181B)
 
@@ -73,21 +79,35 @@ internal val Amber = Color(0xFFFBBF24)
 
 internal val Muted = Color(0xFFCCCCD1)
 
+private fun openSans(weight: FontWeight) =
+  Font(
+    R.font.open_sans,
+    weight = weight,
+    variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)),
+  )
+
+internal val OpenSans = FontFamily(
+  openSans(FontWeight.Normal),
+  openSans(FontWeight.Medium),
+  openSans(FontWeight.SemiBold),
+  openSans(FontWeight.Bold),
+)
+
+private val SnapCopyTypography = Typography(fontFamily = OpenSans)
+
+private val SnapCopyColors = darkColorScheme(
+  primary = Fuchsia,
+  onPrimary = Color.Black,
+  surface = Charcoal,
+  onSurface = Color.White,
+  background = Color.Black,
+  onBackground = Color.White,
+)
+
 @Composable
 fun SnapCopyTheme(content: @Composable () -> Unit) {
 
-  MaterialTheme(
-    colorScheme =
-      darkColorScheme(
-        primary = Fuchsia,
-        onPrimary = Color.Black,
-        surface = Charcoal,
-        onSurface = Color.White,
-        background = Color.Black,
-        onBackground = Color.White,
-      ),
-    content = content,
-  )
+  MaterialTheme(typography = SnapCopyTypography, colorScheme = SnapCopyColors, content = content)
 }
 
 @Composable
@@ -102,23 +122,28 @@ fun SnapCopyScreen(
   onRetryList: () -> Unit,
   onFailure: (String) -> Unit,
   scanBusy: Boolean = false,
+  onDeduplicate: () -> Unit = {},
+  onRelock: () -> Unit = {},
   onDismissNotice: () -> Unit,
 ) {
 
   BackHandler(enabled = state.locked) {}
 
-  val showGallery = (state.id != null) && !state.loading && (state.listError == null)
+  val showGallery =
+    state.id != null && state.keyPrompt == null && !state.loading && state.listError == null
 
   val saved = remember(state.results) { state.results.values.count { it == SaveResult.Saved } }
 
   val failed = state.results.size - saved
 
-  val refreshMessages = remember { SnackbarHostState() }
+  val refreshMessages = remember(state.id, state.secure) { SnackbarHostState() }
 
   // Only pulls and explicit retries request a confirmation. Foreground reloads stay quiet.
-  var requestedRevision by rememberSaveable(state.id) { mutableStateOf<Int?>(null) }
+  var requestedRevision by rememberSaveable(state.id, state.secure, state.keyPrompt != null) {
+    mutableStateOf<Int?>(null)
+  }
 
-  val requestRefresh: () -> Unit = {
+  val requestRefresh by rememberUpdatedState<() -> Unit> {
     if (!state.locked && !state.refreshing) {
       requestedRevision = state.listRevision + 1
       onRetryList()
@@ -136,7 +161,7 @@ fun SnapCopyScreen(
     }
   }
 
-  LaunchedEffect(state.refreshError, state.id) {
+  LaunchedEffect(state.refreshError, refreshMessages) {
 
     val message = state.refreshError ?: return@LaunchedEffect
     requestedRevision = null
@@ -157,25 +182,19 @@ fun SnapCopyScreen(
   ) {
 
     // Restore the scroll position when the splash gives way to the same transfer.
-    val galleryState = key(state.id) { rememberSaveableStateHolder() }
+    val galleryState = key(state.id, state.secure, state.keyPrompt != null) {
+      rememberSaveableStateHolder()
+    }
 
     if (showGallery) {
       galleryState.SaveableStateProvider("gallery") {
 
         val counts =
-          when {
-            state.files.isEmpty() -> "0 files"
-            state.results.isNotEmpty() -> saveSummary(saved, failed, state.ignoredCount)
-            else -> {
-              val noun =
-                if (state.files.size == 1) {
-                  "file"
-                } else {
-                  "files"
-                }
-
-              "${state.files.size} $noun · ${state.selected.size} selected"
-            }
+          if (state.results.isNotEmpty()) {
+            saveSummary(saved, failed, state.ignoredCount)
+          } else {
+            val noun = if (state.files.size == 1) "file" else "files"
+            "${state.files.size} $noun · ${state.selected.size} selected"
           }
 
         TransferGallery(
@@ -197,6 +216,23 @@ fun SnapCopyScreen(
       TransferStatus(loading = state.loading, error = state.listError, onRetry = onRetryList)
     }
 
+    if (state.secure && state.keyPrompt == null) {
+      Surface(
+        modifier = Modifier
+          .align(Alignment.TopEnd)
+          .windowInsetsPadding(
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End),
+          )
+          .padding(end = 12.dp, top = 4.dp),
+        color = Charcoal.copy(alpha = .94f),
+        shape = CircleShape,
+      ) {
+        TextButton(onClick = onRelock, enabled = !state.locked && !scanBusy) {
+          Text("Lock")
+        }
+      }
+    }
+
     Surface(
       modifier =
         Modifier
@@ -209,33 +245,37 @@ fun SnapCopyScreen(
       shape = CircleShape,
     ) {
 
-      Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
+      Row(
+        Modifier
+          .horizontalScroll(rememberScrollState(), reverseScrolling = true)
+          .padding(horizontal = 6.dp, vertical = 2.dp),
+      ) {
 
+        val available = !state.locked && !scanBusy
         if (showGallery && state.files.isNotEmpty()) {
+          val retry = failed > 0
           PillAction(
-            if (failed > 0) {
-              R.drawable.ic_retry
-            } else {
-              R.drawable.ic_download
-            },
-            if (failed > 0) {
-              "Retry failed"
-            } else {
-              "Download"
-            },
-            !state.locked && !scanBusy && !state.refreshing &&
-              (failed > 0 || state.selected.isNotEmpty()),
-          ) { onDownload(failed > 0) }
+            if (retry) R.drawable.ic_retry else R.drawable.ic_download,
+            if (retry) "Retry failed" else "Download",
+            available && !state.refreshing && (retry || state.selected.isNotEmpty()),
+          ) { onDownload(retry) }
         }
 
         PillAction(
           R.drawable.ic_folder,
           "Folder",
-          !state.loading && !state.locked && !scanBusy,
+          available && !state.loading,
           onFolder,
         )
 
-        PillAction(R.drawable.ic_qr_code, "Scan", !state.locked && !scanBusy, onScan)
+        PillAction(
+          R.drawable.ic_deduplicate,
+          "Deduplicate",
+          available && !state.loading && !state.refreshing,
+          onDeduplicate,
+        )
+
+        PillAction(R.drawable.ic_qr_code, "Scan", available, onScan)
       }
     }
 
@@ -344,12 +384,7 @@ private fun PillAction(icon: Int, label: String, enabled: Boolean, action: () ->
 
 internal fun saveSummary(saved: Int, failed: Int, ignored: Int): String {
 
-  val noun =
-    if (saved == 1) {
-      "file"
-    } else {
-      "files"
-    }
+  val noun = if (saved == 1) "file" else "files"
 
   return "$saved $noun saved · $failed failed · $ignored ignored"
 }
@@ -445,13 +480,7 @@ private fun ProgressDialog(progress: BatchProgress, cancel: () -> Unit) {
           modifier = Modifier.align(Alignment.End),
         ) {
 
-          Text(
-            if (progress.cancelling) {
-              "Cancelling…"
-            } else {
-              "Cancel"
-            },
-          )
+          Text(if (progress.cancelling) "Cancelling…" else "Cancel")
         }
       }
     }

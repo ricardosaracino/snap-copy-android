@@ -3,7 +3,6 @@ package cc.snapcopy.app.ui
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
-import android.provider.DocumentsContract
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +29,7 @@ import androidx.core.net.toUri
 import cc.snapcopy.app.R
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.folderDisplayName
+import cc.snapcopy.app.data.primaryStoragePath
 
 private data class FolderItem(
   val title: String,
@@ -52,12 +52,7 @@ internal fun SaveLocationDialog(
   onBrowse: () -> Unit,
 ) {
 
-  val active =
-    when (current) {
-      Destination.Downloads -> snapCopy
-      Destination.DownloadRoot -> downloads
-      is Destination.Folder -> customFolder(current)
-    }
+  val active = folderItem(current)
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -90,20 +85,30 @@ internal fun SaveLocationDialog(
 }
 
 @Composable
+private fun folderItem(destination: Destination): FolderItem =
+  when (destination) {
+    Destination.Downloads -> snapCopy
+    Destination.DownloadRoot -> downloads
+    is Destination.Folder -> customFolder(destination)
+  }
+
+@Composable
+internal fun saveLocationLabel(destination: Destination): String {
+
+  val item = folderItem(destination)
+  return if (destination is Destination.Folder) item.title else item.description
+}
+
+@Composable
 private fun customFolder(folder: Destination.Folder): FolderItem {
 
   val tree = remember(folder) { folder.uri.toUri() }
 
-  val local = remember(tree) { localFolder(tree) }
-
-  if (local != null) {
-    return local
-  }
+  remember(tree) { localFolder(tree) }?.let { return it }
 
   val resolver = LocalContext.current.contentResolver
 
-  val item by
-  produceState(FolderItem("Custom folder", "Loading folder name…"), tree) {
+  val item by produceState(FolderItem("Custom folder", "Loading folder name…"), tree, resolver) {
 
     val name = resolver.folderDisplayName(tree)
 
@@ -120,20 +125,7 @@ private fun customFolder(folder: Destination.Folder): FolderItem {
 
 private fun localFolder(tree: Uri): FolderItem? {
 
-  // Other document providers can use opaque IDs. Ask them for a display name instead.
-  if (
-    tree.authority != "com.android.externalstorage.documents" || !DocumentsContract.isTreeUri(tree)
-  ) {
-    return null
-  }
-
-  val id = DocumentsContract.getTreeDocumentId(tree)
-
-  if (!id.startsWith("primary:")) {
-    return null
-  }
-
-  val path = id.removePrefix("primary:").trimEnd('/')
+  val path = tree.primaryStoragePath() ?: return null
 
   if (path == Environment.DIRECTORY_DOWNLOADS) {
     return downloads

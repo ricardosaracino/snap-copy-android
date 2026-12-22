@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -25,18 +27,21 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import cc.snapcopy.app.data.AndroidStorage
 import cc.snapcopy.app.data.Destination
-import cc.snapcopy.app.data.TransferApi
-import cc.snapcopy.app.data.transferId
+import cc.snapcopy.app.data.SecureApi
+import cc.snapcopy.app.data.StandardApi
+import cc.snapcopy.app.data.TransferLink
+import cc.snapcopy.app.data.transferLink
+import cc.snapcopy.app.ui.DeduplicateDialog
 import cc.snapcopy.app.ui.SaveLocationDialog
 import cc.snapcopy.app.ui.SnapCopyScreen
 import cc.snapcopy.app.ui.SnapCopyTheme
+import cc.snapcopy.app.ui.TransferKeyDialog
 
 class MainActivity : ComponentActivity() {
 
   private var starts by mutableIntStateOf(0)
 
-  private val model by
-  viewModels<GalleryViewModel> {
+  private val model by viewModels<GalleryViewModel> {
 
     viewModelFactory {
 
@@ -44,7 +49,7 @@ class MainActivity : ComponentActivity() {
 
         val storage = AndroidStorage(applicationContext)
 
-        GalleryViewModel(TransferApi(storage), storage)
+        GalleryViewModel(StandardApi(storage), storage, { id -> SecureApi(id, storage) })
       }
     }
   }
@@ -67,8 +72,8 @@ class MainActivity : ComponentActivity() {
       val restored = savedInstanceState?.getString("transferId")
 
       if (restored != null) {
-        model.open(restored)
-      } else {
+        model.open(TransferLink(restored, savedInstanceState.getBoolean("secureTransfer")))
+      } else if (savedInstanceState == null) {
         handle(intent)
       }
     }
@@ -80,6 +85,13 @@ class MainActivity : ComponentActivity() {
         // Read the current value immediately instead of replaying the pre-stop gallery.
         val state by key(starts) { model.state.collectAsStateWithLifecycle() }
 
+        if (state.secure) {
+          DisposableEffect(window) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+          }
+        }
+
         var scanOpen by rememberSaveable { mutableStateOf(false) }
 
         val camera =
@@ -88,11 +100,11 @@ class MainActivity : ComponentActivity() {
             scanOpen = false
 
             if (result.resultCode == RESULT_OK) {
-              result.data?.getStringExtra(SCANNED_TRANSFER_ID)?.let(model::open)
+              transferLink(result.data?.getStringExtra(SCANNED_LINK))?.let(model::open)
             }
           }
 
-        var showFolders by rememberSaveable { mutableStateOf(false) }
+        var showFolders by rememberSaveable(state.id, state.secure) { mutableStateOf(false) }
 
         val picker =
           rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
@@ -137,6 +149,8 @@ class MainActivity : ComponentActivity() {
               showFolders = true
             }
           },
+          onDeduplicate = model::deduplicate,
+          onRelock = model::relock,
           onScan = {
 
             if (!scanOpen && !model.state.value.locked) {
@@ -151,13 +165,28 @@ class MainActivity : ComponentActivity() {
           onDismissNotice = model::dismissNotice,
         )
 
-        if (showFolders) {
+        state.keyPrompt?.let { prompt ->
+          key(state.id) {
+            TransferKeyDialog(prompt, onUnlock = model::unlock, onCancel = model::dismissKey)
+          }
+        }
+
+        state.cleanup?.let { cleanup ->
+          DeduplicateDialog(
+            cleanup = cleanup,
+            onScan = model::scanDuplicates,
+            onDelete = model::deleteDuplicates,
+            onCancel = model::cancelCleanup,
+          )
+        }
+
+        if (showFolders && (state.keyPrompt == null)) {
           model.currentDestination?.let { current ->
 
             SaveLocationDialog(
               current = current,
               onDismiss = { showFolders = false },
-              onDownloads = { model.useDownloads(atRoot = true) },
+              onDownloads = model::useDownloads,
               onBrowse = model::folder,
             )
           }
@@ -177,6 +206,7 @@ class MainActivity : ComponentActivity() {
   override fun onSaveInstanceState(outState: Bundle) {
 
     outState.putString("transferId", model.state.value.id)
+    outState.putBoolean("secureTransfer", model.state.value.secure)
 
     super.onSaveInstanceState(outState)
   }
@@ -193,7 +223,7 @@ class MainActivity : ComponentActivity() {
   private fun handle(intent: Intent) {
 
     if (intent.action == Intent.ACTION_VIEW) {
-      transferId(intent.dataString)?.let(model::open)
+      transferLink(intent.dataString)?.let(model::open)
     }
   }
 }

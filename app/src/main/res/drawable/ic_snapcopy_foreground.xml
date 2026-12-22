@@ -10,12 +10,15 @@
     android:translateX="32.000382775"
     android:translateY="31.68">
     <path
-      android:fillColor="#E879F9"
+      android:fillColor="@color/brand_fuchsia"
       android:fillType="nonZero"
-      android:pathData="M0 94Q0 0 96 0H600Q690 0 690 94V128H623V95Q623 72 601 72H98Q70 72 70 100V595Q70 622 94 622H110V690H94Q0 690 0 595Z" />
+      android:pathData="M0 94Q0 0 96 0H600Q690 0 690 94V128H623V95
+        Q623 72 601 72H98Q70 72 70 100V595Q70 622 94 622H110V690H94Q0 690 0 595Z" />
     <path
-      android:fillColor="#E879F9"
+      android:fillColor="@color/brand_fuchsia"
       android:fillType="evenOdd"
-      android:pathData="M120 240Q120 145 216 145H726Q824 145 824 243V739Q824 836 727 836H217Q120 836 120 739Z M459 245H615L504 442H639L346 760L432 526H307Z" />
+      android:pathData="M120 240Q120 145 216 145H726Q824 145 824 243V739
+        Q824 836 727 836H217Q120 836 120 739Z
+        M459 245H615L504 442H639L346 760L432 526H307Z" />
   </group>
 </vector>

@@ -4,11 +4,36 @@
 
 ### Added
 
-- Document how Snap Copy for Android handles camera access, transfers, scanner diagnostics and saved files.
+- Open a Secure Share link or scan its QR code. Enter the encryption key and tap **Continue** to preview or download files. Your key stays on this device. Tap **Lock** to close the secure gallery.
+- Add **Deduplicate** before **Scan** to find identical files in the current save folder. Its icon shows a photo in front of a dashed frame. Choose whether to delete the oldest or newest copies, review the count and size, and cancel at any time. Built-in Downloads locations check only Snap Copy’s own files.
+- Explain what Standard Share and Secure Share send to the service in the [Android privacy policy](PRIVACY.MD). Cover transfer keys, Recent apps, screenshot protection, scanner diagnostics, decrypted downloads, folder permissions and duplicate cleanup.
+
+### Improved
+
+- Use Open Sans throughout the app. Bundle the variable font and its license so the font works offline.
+- Update the adaptive launcher icon and app accent to `#ED6AFF` and use the shared Snap Copy wordmark on the in-app cover.
+- Refresh the Google Play icon, feature graphic and phone screenshots. Add GitHub social previews, alternative icon backgrounds and editable SVGs. Show file selection, download results, Secure Share and duplicate cleanup in the README.
+- Share a secure preview request between the gallery cover and its tile. Reuse unchanged previews within the same unlocked session. Preserve the existing gallery, selection and download results on an unchanged refresh while retrying failed previews.
+- Hide file counts when the splash artwork is visible, including empty transfers and transfers without previews. Keep counts on photo covers.
+
+### Fixed
+
+- Keep selections and download results for unchanged secure files when response times vary. Allow retry if the secure session cannot start.
+- Read folder names, write permissions and existing filenames by column name when a document provider returns extra or reordered columns. Stop saving or cleaning up if the provider omits required information.
+
+### Security
+
+- Unlock Secure Share v2 on the device. Authenticate filenames, previews and file records with libsodium. Keep keys out of URLs, saved state and server requests, and disable screen capture for secure transfers.
 
 ### Technical Changes
 
-- Maintain separate GitHub and Google Play release histories.
+- Migrate downloads to API v2. Use the API’s `slug` field for gallery selection, previews, downloads and retries. Share request handling, progress, cancellation and storage between Standard Share and Secure Share. Add LazySodium Android and JNA and cover the web client’s v2 compatibility vectors.
+- Compare same-size files using SHA-256, then verify the contents of both copies and recheck folder access and file metadata before deletion. Skip unreadable or changed files.
+- Reuse one adaptive launcher icon and omit three unused native binaries from the APK.
+- Share save location handling, reuse gallery gradients and keep file status labels consistent with accessibility descriptions.
+- Add reusable Compose previews for the README and Play screenshots, plus regression tests for folder metadata and gallery refreshes.
+- Add a README diagram showing how the Android app handles Standard Share and Secure Share downloads.
+- Maintain separate GitHub and Google Play release histories. Document secure link testing and the release checks for both transfer modes.
 
 ## [1.0.9] - Draft
 

@@ -1,8 +1,12 @@
 package cc.snapcopy.app
 
+import cc.snapcopy.app.data.Deduplicator
+import cc.snapcopy.app.data.DeleteOrder
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.FolderAccess
+import cc.snapcopy.app.data.SecureTransfers
 import cc.snapcopy.app.data.TransferFile
+import cc.snapcopy.app.data.TransferLink
 import cc.snapcopy.app.data.TransferRequests
 import cc.snapcopy.app.data.Transfers
 import kotlinx.coroutines.CompletableDeferred
@@ -16,6 +20,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -53,22 +58,24 @@ class GalleryViewModelTest {
             requests: TransferRequests,
             progress: (Long) -> Unit,
         ) {
-            attempts.add(file.encFilename)
-            progressAtStart[file.encFilename] = model.state.value.progress
-            if (file.encFilename == pauseOn) gate.await()
+            attempts.add(file.slug)
+            progressAtStart[file.slug] = model.state.value.progress
+            if (file.slug == pauseOn) gate.await()
             requests.checkActive()
-            if (file.encFilename in failures) throw IOException("File is no longer available.")
+            if (file.slug in failures) throw IOException("File is no longer available.")
             progress(file.size ?: 10L)
         }
     }
+    private val savedFiles = MemoryFiles()
     private val folders = object : FolderAccess {
+        override val deduplicator = Deduplicator(savedFiles, dispatcher)
         override val current get() = Destination.Folder(directory)
         override suspend fun writable(destination: Destination): Boolean {
             if (folderError) throw SecurityException("Folder unavailable")
             return available
         }
 
-        override suspend fun rememberDownloads(atRoot: Boolean) = Unit
+        override suspend fun rememberDownloads() = Unit
         override suspend fun remember(uri: String): Destination.Folder {
             directory = uri
             available = true
@@ -80,14 +87,182 @@ class GalleryViewModelTest {
     @Before
     fun setup() {
         Dispatchers.setMain(dispatcher)
-        model = GalleryViewModel(api, folders) { now }
-        model.open("one")
+        model = GalleryViewModel(api, folders, { error("Unexpected secure transfer") }) { now }
+        model.open(TransferLink("one"))
         dispatcher.scheduler.advanceUntilIdle()
     }
 
     @After
     fun reset() {
         Dispatchers.resetMain()
+    }
+
+    private inner class Secure : SecureTransfers {
+        override val deadline: Instant = now.plusSeconds(60)
+        var closed = false
+        var keyBytes: ByteArray? = null
+        var lists = 0
+        var saves = 0
+        override suspend fun unlock(secret: ByteArray, requests: TransferRequests) {
+            keyBytes = secret
+            if (secret.decodeToString() == "wait") gate.await()
+            if (secret.decodeToString() == "wrong") throw IOException()
+        }
+
+        override suspend fun list(id: String, requests: TransferRequests): List<TransferFile> {
+            lists++
+            return listOf(files.first())
+        }
+
+        override suspend fun save(
+            id: String,
+            file: TransferFile,
+            destination: Destination,
+            requests: TransferRequests,
+            progress: (Long) -> Unit,
+        ) {
+            saves++
+        }
+
+        override fun close() {
+            closed = true
+        }
+    }
+
+    @Test
+    fun secureLinkRequiresLocalUnlockAndNeverUsesStandardRequests() {
+        val sessions = mutableListOf<Secure>()
+        val secure = GalleryViewModel(api, folders, { Secure().also(sessions::add) }) { now }
+        secure.open(TransferLink("one", secure = true))
+        secure.onForeground()
+        secure.reload()
+        secure.unlock("ab")
+        assertTrue(sessions.isEmpty())
+        secure.unlock("wrong")
+        assertNotNull(secure.state.value.keyPrompt?.error)
+        assertTrue(sessions.single().closed)
+        assertTrue(sessions.single().keyBytes!!.all { it == 0.toByte() })
+        secure.unlock("correct")
+        dispatcher.scheduler.runCurrent()
+        val active = sessions.last()
+        assertEquals(1, active.lists)
+        assertNull(secure.state.value.keyPrompt)
+        assertTrue(active.keyBytes!!.all { it == 0.toByte() })
+        secure.download()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, active.saves)
+        assertTrue(attempts.isEmpty())
+        secure.onForeground()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(2, active.lists)
+        assertEquals(1, listCalls) // Only the original standard model in setup.
+        secure.relock()
+        assertTrue(active.closed)
+        assertTrue(secure.state.value.files.isEmpty())
+        assertEquals(KeyPrompt(), secure.state.value.keyPrompt)
+        secure.open(TransferLink("one"))
+        dispatcher.scheduler.runCurrent()
+        assertFalse(secure.state.value.secure)
+        assertEquals(2, listCalls)
+    }
+
+    @Test
+    fun failedSessionCreationLeavesTheKeyPromptReadyForRetry() {
+        var attempts = 0
+        val secure = GalleryViewModel(
+            api,
+            folders,
+            secureFactory = {
+                if (++attempts == 1) throw IOException("Unable to create session")
+                Secure()
+            },
+            now = { now },
+        )
+        secure.open(TransferLink("one", secure = true))
+        secure.unlock("correct")
+        val prompt = requireNotNull(secure.state.value.keyPrompt)
+        assertFalse(prompt.busy)
+        assertNotNull(prompt.error)
+        secure.unlock("correct")
+        dispatcher.scheduler.runCurrent()
+        assertEquals(listOf(files.first()), secure.state.value.files)
+        secure.relock()
+    }
+
+    @Test
+    fun lateUnlockCannotReplaceTheNextTransferAndExpiredSessionsRelock() {
+        val sessions = mutableListOf<Secure>()
+        val secure = GalleryViewModel(api, folders, { Secure().also(sessions::add) }) { now }
+        secure.open(TransferLink("one", secure = true))
+        secure.unlock("wait")
+        secure.open(TransferLink("two", secure = true))
+        gate.complete(Unit)
+        dispatcher.scheduler.runCurrent()
+        assertTrue(sessions.first().closed)
+        assertEquals(0, sessions.first().lists)
+        assertEquals("two", secure.state.value.id)
+        secure.unlock("correct")
+        dispatcher.scheduler.runCurrent()
+        now = now.plusSeconds(61)
+        secure.onForeground()
+        assertTrue(sessions.last().closed)
+        assertEquals(KeyPrompt(), secure.state.value.keyPrompt)
+        secure.dismissKey()
+        assertNull(secure.state.value.id)
+    }
+
+    @Test
+    fun cleanupRequiresConfirmationAndHoldsTheFolderLock() {
+        savedFiles.add("first", 1)
+        savedFiles.add("last", 2)
+        model.deduplicate()
+        assertTrue(model.state.value.cleanup is Cleanup.Choose)
+        model.deleteDuplicates()
+        model.scanDuplicates(DeleteOrder.OLDEST_FIRST)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(model.state.value.cleanup is Cleanup.Review)
+        model.folder()
+        model.download()
+        model.open(TransferLink("deferred"))
+        assertEquals("one", model.state.value.id)
+        assertTrue(model.state.value.locked)
+        assertFalse(model.state.value.launchPicker)
+        assertTrue(savedFiles.removed.isEmpty())
+        model.deleteDuplicates()
+        model.deleteDuplicates()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("first"), savedFiles.removed)
+        assertEquals("deferred", model.state.value.id)
+        assertFalse(model.state.value.locked)
+        assertTrue(attempts.isEmpty())
+    }
+
+    @Test
+    fun cancellingAndChangingTheDestinationDiscardPendingDeletions() {
+        savedFiles.add("a", 1)
+        savedFiles.add("b", 2)
+        model.deduplicate()
+        model.scanDuplicates(DeleteOrder.NEWEST_FIRST)
+        model.cancelCleanup()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertFalse(model.state.value.locked)
+
+        model.deduplicate()
+        model.scanDuplicates(DeleteOrder.NEWEST_FIRST)
+        dispatcher.scheduler.advanceUntilIdle()
+        model.cancelCleanup()
+        model.deleteDuplicates()
+        assertTrue(savedFiles.removed.isEmpty())
+
+        model.deduplicate()
+        model.scanDuplicates(DeleteOrder.NEWEST_FIRST)
+        dispatcher.scheduler.advanceUntilIdle()
+        directory = "new"
+        model.deleteDuplicates()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertFalse(model.state.value.locked)
+        assertNotNull(model.state.value.notice)
+        assertTrue(savedFiles.removed.isEmpty())
     }
 
     @Test
@@ -98,9 +273,9 @@ class GalleryViewModelTest {
             files[1].copy(expiresAt = expiry),
             files[2],
         )
-        model.open("expiring")
+        model.open(TransferLink("expiring"))
         dispatcher.scheduler.advanceUntilIdle()
-        assertEquals(listOf("b", "c"), model.state.value.files.map(TransferFile::encFilename))
+        assertEquals(listOf("b", "c"), model.state.value.files.map(TransferFile::slug))
 
         model.toggle("c")
         now = expiry
@@ -168,6 +343,28 @@ class GalleryViewModelTest {
     }
 
     @Test
+    fun equalRefreshReusesTheGalleryButStillAdvancesTheRevision() {
+        model.toggle("b")
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        model.toggle("b")
+        val before = model.state.value
+        assertEquals(setOf("b"), before.selected)
+        assertEquals(3, before.results.size)
+
+        listing = files.map { it.copy() }
+        model.reload()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        val after = model.state.value
+        assertSame(before.files, after.files)
+        assertSame(before.selected, after.selected)
+        assertSame(before.results, after.results)
+        assertEquals(before.listRevision + 1, after.listRevision)
+        assertFalse(after.refreshing)
+    }
+
+    @Test
     fun onlySuccessfulRefreshesRetryPreviewsEvenWhenTheListIsUnchanged() {
         val revision = model.state.value.listRevision
         listFails = true
@@ -186,7 +383,7 @@ class GalleryViewModelTest {
     fun replacementsResetResultsButUnchangedFilesKeepTheirState() {
         val expiry = now.plusSeconds(600)
         listing = files.map { it.copy(expiresAt = expiry) }
-        model.open("replaced")
+        model.open(TransferLink("replaced"))
         dispatcher.scheduler.advanceUntilIdle()
         model.toggle("d")
         failures += "b"
@@ -215,7 +412,7 @@ class GalleryViewModelTest {
     fun expiringLastFailureDoesNotTurnRetryIntoANewDownload() {
         val expiry = now.plusSeconds(60)
         listing = listOf(files[0].copy(expiresAt = expiry))
-        model.open("retry")
+        model.open(TransferLink("retry"))
         dispatcher.scheduler.advanceUntilIdle()
         failures += "a"
         model.download()
@@ -251,7 +448,7 @@ class GalleryViewModelTest {
             files[2].copy(expiresAt = firstExpiry.plusSeconds(10)),
             files[3],
         )
-        model.open("queue")
+        model.open(TransferLink("queue"))
         dispatcher.scheduler.advanceUntilIdle()
         pauseOn = "a"
         model.download()
@@ -337,7 +534,7 @@ class GalleryViewModelTest {
     @Test
     fun unknownSizeKeepsProgressIndeterminateAcrossFiles() {
         listing = listOf(files[0].copy(size = null), files[1], files[2])
-        model.open("unknown-size")
+        model.open(TransferLink("unknown-size"))
         dispatcher.scheduler.advanceUntilIdle()
         pauseOn = "c"
         model.download()
@@ -372,13 +569,17 @@ class GalleryViewModelTest {
 
     @Test
     fun pickerResultAfterProcessDeathSavesTheFolderWithoutResumingDownloads() {
-        val restored = GalleryViewModel(api, object : FolderAccess by folders {
-            override suspend fun remember(uri: String): Destination.Folder {
-                gate.await()
-                return folders.remember(uri)
-            }
-        })
-        restored.open("one")
+        val restored = GalleryViewModel(
+            api,
+            object : FolderAccess by folders {
+                override suspend fun remember(uri: String): Destination.Folder {
+                    gate.await()
+                    return folders.remember(uri)
+                }
+            },
+            { error("Unexpected secure transfer") },
+        )
+        restored.open(TransferLink("one"))
         restored.folderPicked("Trips")
         dispatcher.scheduler.runCurrent()
         assertEquals(files, restored.state.value.files)
@@ -452,15 +653,15 @@ class GalleryViewModelTest {
     @Test
     fun rescanningRetriesOnlyAfterAnError() {
         listFails = true
-        model.open("second")
+        model.open(TransferLink("second"))
         dispatcher.scheduler.advanceUntilIdle()
         assertNotNull(model.state.value.listError)
         listFails = false
-        model.open("second")
+        model.open(TransferLink("second"))
         dispatcher.scheduler.advanceUntilIdle()
         assertEquals(files, model.state.value.files)
         model.toggle("a")
-        model.open("second")
+        model.open(TransferLink("second"))
         dispatcher.scheduler.advanceUntilIdle()
         assertFalse("a" in model.state.value.selected)
     }
@@ -470,8 +671,8 @@ class GalleryViewModelTest {
         pauseOn = "a"
         model.download()
         dispatcher.scheduler.runCurrent()
-        model.open("two")
-        model.open("three")
+        model.open(TransferLink("two"))
+        model.open(TransferLink("three"))
         assertEquals("one", model.state.value.id)
         model.cancel()
         gate.complete(Unit)
@@ -484,7 +685,7 @@ class GalleryViewModelTest {
     @Test
     fun emptyAndListErrorAreDifferent() {
         listFails = true
-        model.open("broken")
+        model.open(TransferLink("broken"))
         dispatcher.scheduler.advanceUntilIdle()
         assertNotNull(model.state.value.listError)
         listFails = false

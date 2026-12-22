@@ -2,6 +2,26 @@
 
 Run the applicable checks below before handing back changes. Work from the repository root. Limit formatting to files you edited and preserve unrelated changes.
 
+## Project scope
+
+- Work in `snap-copy-android` only by default. Change another repository or run its tools only
+  when the user explicitly includes that repository in the current task. This applies to
+  the API, Web, Ops and every other project, including their documentation.
+- Permission covers only the requested work and ends with that task. Never carry it forward
+  to a later request. “Continue” keeps the current scope. “All instances” means all instances
+  within the authorized repositories. A shared API contract does not expand that scope.
+- When another project needs a matching change outside the current scope, finish the Android work
+  and report the dependency. Leave that project for its own maintainer.
+- When a change affects the architecture shown in the [project README](README.md#architecture),
+  update the Mermaid diagram and accompanying text in the same task. Check node names, connections
+  and API paths against the implementation and verify that the updated diagram renders.
+- When the user explicitly includes Ops in the current task, follow `../snap-copy-ops/AGENTS.md`.
+  Update the relevant sections of `../snap-copy-ops/README.md` for changes to production settings,
+  deployment, verification or rollback. Preserve existing edits and use placeholders for secrets.
+- Never stage, commit or push changes in `snap-copy-ops`. If you update its README, tell the user
+  in the final response what changed and that it needs manual review. If you cannot update it,
+  report what still needs to change and why.
+
 ## Format changed files
 
 Read the applicable `.editorconfig` and `.gitattributes` rules first. Exclude generated files, build output, and signed downloads under `releases/latest/download/`.
@@ -48,6 +68,10 @@ Fix new issues, rerun affected checks, and review the diff. Keep lint rules and 
 - Never create or amend a Git commit.
 - Leave all changes uncommitted for manual review.
 - Always provide a suggested commit message after completing changes.
+- For similar changes across Snap Copy projects, follow the user's example or a recent matching
+  commit in a related repository within the current scope. Reuse the title, bullet wording,
+  and order for shared changes.
+- Adapt only the version and project-specific details. Include only changes made during this task.
 - Start with a concise, descriptive title summarizing the overall changes.
 - Separate the title from the bullet points with a blank line.
 - Format supporting details as bullet points using `-`.
@@ -55,19 +79,16 @@ Fix new issues, rerun affected checks, and review the diff. Keep lint rules and 
 - Use one bullet point per logical change.
 - Group related changes together.
 - Avoid unnecessary implementation details.
-- Include only changes made during the current task.
 - Do not include conventional commit prefixes, emojis, trailing periods, or AI attribution.
 - Provide the entire commit message in a single code block for easy copying.
 
-### Example
+### Version bump example
 
 ```text
-Improve application functionality and simplify the build process
+Bump application version to 1.2.0
 
-- Add automated build and validation steps
-- Update configuration for development and production environments
-- Simplify existing functionality and remove duplicate logic
-- Update documentation and related instructions
+- Update package version and synchronize the lockfile
+- Record the version change in the changelog
 ```
 
 ## Changelog and release notes

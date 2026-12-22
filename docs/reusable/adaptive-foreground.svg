@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="108" height="108" viewBox="0 0 108 108">
+  <title>Snap Copy adaptive foreground</title>
+  <g transform="translate(32.000382775 31.68) scale(0.053397129187 0.053397129187)">
+  <g fill="#ED6AFF">
+    <path
+      d="M0 94Q0 0 96 0H600Q690 0 690 94V128H623V95Q623 72 601 72H98Q70 72 70 100V595Q70 622 94 622H110V690H94Q0 690 0 595Z"/>
+    <path
+      d="M120 240Q120 145 216 145H726Q824 145 824 243V739Q824 836 727 836H217Q120 836 120 739Z M459 245H615L504 442H639L346 760L432 526H307Z"
+      fill-rule="evenodd"/>
+  </g>
+  </g>
+</svg>

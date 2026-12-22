@@ -1,8 +1,9 @@
 <resources>
   <string name="app_name">Snap Copy</string>
-  <color name="brand_fuchsia">#E879F9</color>
+  <color name="brand_fuchsia">#ED6AFF</color>
 
   <style name="Theme.SnapCopy" parent="@android:style/Theme.Material.NoActionBar">
+    <item name="android:fontFamily">@font/open_sans</item>
     <item name="android:windowBackground">#000000</item>
     <item name="android:colorAccent">@color/brand_fuchsia</item>
     <item name="android:windowLightStatusBar">false</item>
