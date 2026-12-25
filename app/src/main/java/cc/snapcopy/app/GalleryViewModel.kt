@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import cc.snapcopy.app.data.CleanupAccess
 import cc.snapcopy.app.data.DeleteOrder
 import cc.snapcopy.app.data.Destination
-import cc.snapcopy.app.data.DuplicatePlan
 import cc.snapcopy.app.data.FolderAccess
 import cc.snapcopy.app.data.InvalidSecureData
 import cc.snapcopy.app.data.InvalidTransferException
@@ -30,77 +29,6 @@ import java.io.IOException
 import java.time.Duration
 import java.time.Instant
 import kotlin.time.Duration.Companion.milliseconds
-
-sealed interface SaveResult {
-
-  data object Saved : SaveResult
-
-  data class Failed(val reason: String) : SaveResult
-}
-
-data class BatchProgress(
-  val saved: Int = 0,
-  val failed: Int = 0,
-  val ignored: Int = 0,
-  val fraction: Float?,
-  val cancelling: Boolean = false,
-)
-
-sealed interface Cleanup {
-
-  data class Access(val destination: Destination, val required: CleanupAccess) : Cleanup
-
-  data class Choose(val destination: Destination) : Cleanup
-
-  data class Review(val plan: DuplicatePlan) : Cleanup
-
-  data class Result(
-    val title: String,
-    val deleted: Int,
-    val skipped: Int = 0,
-    val detail: String? = null,
-  ) : Cleanup
-
-  data class Working(
-    val deleting: Boolean,
-    val checked: Int = 0,
-    val total: Int = 0,
-    val deleted: Int = 0,
-    val cancelling: Boolean = false,
-  ) : Cleanup
-}
-
-data class KeyPrompt(val busy: Boolean = false, val error: String? = null)
-
-data class GalleryState(
-  val id: String? = null,
-  val secure: Boolean = false,
-  val keyPrompt: KeyPrompt? = null,
-  val loading: Boolean = false,
-  val listError: String? = null,
-  val files: List<TransferFile> = emptyList(),
-  val selected: Set<String> = emptySet(),
-  val results: Map<String, SaveResult> = emptyMap(),
-  val preparing: Boolean = false,
-  val launchPicker: Boolean = false,
-  val progress: BatchProgress? = null,
-  val cleanup: Cleanup? = null,
-  val notice: String? = null,
-  val refreshing: Boolean = false,
-  val refreshError: String? = null,
-  val listRevision: Int = 0,
-) {
-
-  val locked
-    get() = preparing || (progress != null) || (cleanup != null)
-
-  val hasFailures
-    get() = results.values.any { it is SaveResult.Failed }
-
-  // File keys are unique and a completed file is never selected.
-  val ignoredCount
-    get() = files.size - selected.size - results.size
-}
 
 class GalleryViewModel(
   private val standard: Transfers,
@@ -171,7 +99,7 @@ class GalleryViewModel(
 
   fun dismissKey() {
 
-    if (mutable.value.keyPrompt != null) {
+    if (mutable.value.keyPrompt != null && !mutable.value.locked) {
       clearSession()
       mutable.value = GalleryState()
     }
@@ -186,17 +114,32 @@ class GalleryViewModel(
     showKeyPrompt(current.id ?: return)
   }
 
-  private fun showKeyPrompt(id: String) {
+  fun onBackground() {
+
+    val current = mutable.value
+    if (!current.secure) return
+    val id = current.id ?: return
+
+    if (current.progress != null || current.preparing) {
+      // Hide the gallery immediately. A pending save still needs the session until finished().
+      mutable.value = current.copy(keyPrompt = KeyPrompt())
+    } else {
+      // Local duplicate cleanup can continue without the transfer key.
+      showKeyPrompt(id, current.cleanup)
+    }
+  }
+
+  private fun showKeyPrompt(id: String, cleanup: Cleanup? = null) {
 
     clearSession()
-    mutable.value = GalleryState(id = id, secure = true, keyPrompt = KeyPrompt())
+    mutable.value = GalleryState(id = id, secure = true, keyPrompt = KeyPrompt(), cleanup = cleanup)
   }
 
   fun unlock(value: String) {
 
     val current = mutable.value
     val id = current.id ?: return
-    if (current.keyPrompt?.busy != false) {
+    if (current.locked || current.keyPrompt?.busy != false) {
       return
     }
 
@@ -225,15 +168,8 @@ class GalleryViewModel(
         throw cancelled
       } catch (error: Exception) {
         if (listing === requests) {
-          val message = when (error) {
-            is TransferUnavailable -> "This link has expired or is no longer available."
-            is TransferKeyMismatch -> "Couldn’t unlock these files. Check the transfer key."
-            is InvalidSecureData -> "Couldn’t verify this secure transfer."
-            is IOException ->
-              "Couldn’t load this transfer. Check your connection and try again."
-            else -> "Secure downloads are unavailable on this device."
-          }
-          mutable.value = current.copy(keyPrompt = KeyPrompt(error = message))
+          val reason = error.transferError(unlocking = true)
+          mutable.value = current.copy(keyPrompt = KeyPrompt(error = reason))
         }
       } finally {
         secret.fill(0)
@@ -244,6 +180,18 @@ class GalleryViewModel(
           listing = null
         }
       }
+    }
+  }
+
+  private fun Exception.transferError(unlocking: Boolean = false): String = when (this) {
+    is TransferUnavailable -> "This link has expired or is no longer available."
+    is TransferKeyMismatch -> "Couldn’t unlock these files. Check the transfer key."
+    is InvalidSecureData -> "Couldn’t verify this secure transfer."
+    is InvalidTransferException -> requireNotNull(message)
+    else -> if (unlocking && this !is IOException) {
+      "Secure downloads are unavailable on this device."
+    } else {
+      "Couldn’t load this transfer. Check your connection and try again."
     }
   }
 
@@ -323,36 +271,6 @@ class GalleryViewModel(
     }
   }
 
-  private fun GalleryState.withFiles(updated: List<TransferFile>): GalleryState {
-
-    // A successful refresh still advances listRevision so failed previews can retry.
-    if (files == updated) return this
-
-    if (files.isEmpty()) {
-      return copy(files = updated, selected = updated.mapTo(mutableSetOf(), TransferFile::slug))
-    }
-
-    val previous = files.associateBy(TransferFile::slug)
-    val selection = mutableSetOf<String>()
-    val retained = mutableMapOf<String, SaveResult>()
-
-    for (file in updated) {
-      val key = file.slug
-      val old = previous[key]
-
-      // Uploading a replacement reuses the slug and preview URL.
-      val unchanged = old != null && old.size == file.size && old.expiresAt == file.expiresAt
-
-      if (!unchanged || key in selected) {
-        selection += key
-      } else {
-        results[key]?.let { retained[key] = it }
-      }
-    }
-
-    return copy(files = updated, selected = selection, results = retained)
-  }
-
   private fun load(link: TransferLink, keepGallery: Boolean = false) {
 
     val api = transfers(link.secure)
@@ -391,13 +309,7 @@ class GalleryViewModel(
       } catch (error: Exception) {
 
         if (listing === requests) {
-          val reason =
-            when (error) {
-              is TransferUnavailable -> "This link has expired or is no longer available."
-              is InvalidTransferException -> error.message
-              is InvalidSecureData -> "Couldn’t verify this secure transfer."
-              else -> "Couldn’t load this transfer. Check your connection and try again."
-            }
+          val reason = error.transferError()
 
           mutable.value =
             if (keepGallery) {
@@ -679,15 +591,7 @@ class GalleryViewModel(
     }
 
     // Keep the action the user tapped even if the last failed file just expired.
-    val targets =
-      current.files.filter { (slug) ->
-
-        if (retryFailed) {
-          current.results[slug] is SaveResult.Failed
-        } else {
-          slug in current.selected
-        }
-      }
+    val targets = current.downloadTargets(retryFailed)
 
     if (targets.isEmpty()) {
       return
@@ -705,9 +609,6 @@ class GalleryViewModel(
       }
     }
   }
-
-  private fun GalleryState.isPending(file: TransferFile): Boolean =
-    file.slug in selected || results[file.slug] is SaveResult.Failed
 
   private suspend fun runBatch(targets: List<TransferFile>, destination: Destination) {
 
@@ -870,6 +771,10 @@ class GalleryViewModel(
 
     deferredLink = null
     refreshAfterUnlock = false
+
+    if (mutable.value.keyPrompt != null && session != null) {
+      relock()
+    }
 
     if (next != null) {
       open(next)

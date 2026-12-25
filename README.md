@@ -18,7 +18,7 @@ Snap Copy saves original files from [snapcopy.cc](https://snapcopy.cc/) to your 
 ## Architecture
 
 [MainActivity](app/src/main/java/cc/snapcopy/app/MainActivity.kt) opens transfer links from Android or the QR scanner.
-[GalleryViewModel](app/src/main/java/cc/snapcopy/app/GalleryViewModel.kt) manages file selection, downloads, retries and duplicate cleanup.
+[GalleryViewModel](app/src/main/java/cc/snapcopy/app/GalleryViewModel.kt) manages downloads, retries and duplicate cleanup. [GalleryState](app/src/main/java/cc/snapcopy/app/GalleryState.kt) tracks the files, selections, save results and key prompt. When the gallery goes into the background, MainActivity tells GalleryViewModel to lock Secure Share.
 Both modes use [TransferApi](app/src/main/java/cc/snapcopy/app/data/TransferApi.kt). Dashed arrows show the Secure Share path.
 
 [AndroidStorage](app/src/main/java/cc/snapcopy/app/data/AndroidStorage.kt) saves new files in Downloads through MediaStore or writes to a folder selected in Android. For cleanup, MainActivity opens Android settings or the folder picker when needed. [AndroidDuplicateStorage](app/src/main/java/cc/snapcopy/app/data/AndroidDuplicateStorage.kt) reads the granted folder or lists Downloads directly with All files access.
@@ -28,8 +28,11 @@ flowchart TD
   link[Verified app link] --> activity[MainActivity]
   scanner[QrCameraActivity] -->|Scanned link| activity
   activity -->|Open transfer| gallery[GalleryViewModel]
+  activity -.->|Lock secure gallery when leaving| gallery
   activity <-->|Request cleanup access| access[Android settings or folder picker]
-  screen[SnapCopyScreen] <-->|Actions and state| gallery
+  screen[SnapCopyScreen] -->|User actions| gallery
+  gallery --> state[GalleryState]
+  state -->|Render| screen
   gallery -->|List and download| transfer[TransferApi]
   gallery -->|Choose folder and check access| storage[AndroidStorage]
   storage -->|Save in Downloads| media[MediaStore.Downloads]
@@ -52,11 +55,13 @@ flowchart TD
 2. For Secure Share, enter the key the sender gave you separately and tap **Continue**. All files start selected. Tap a tile to exclude it or select it again.
 3. Tap **Folder** to check the save location. To change it, select an option and tap **Continue**. Then tap **Download**. A **Saved** badge marks each completed file. The **ignored** count shows how many files you left unselected. Snap Copy remembers your choice and highlights the active folder.
 
-Tap **Lock** to close a secure gallery and require the key again. If the app process restarts, re-enter the key. Saved files are ordinary decrypted copies and remain available after you lock the transfer.
+In an unlocked secure gallery, tap **Lock** after **Scan** in the bottom bar to require the key again. Snap Copy also asks for the key when you return after switching apps or going Home. An active download can finish with the gallery hidden. Saved files are ordinary decrypted copies and remain available after you lock the transfer.
+
+Changing colors, rotating the phone or returning from the scanner, folder picker or access settings keeps an unexpired session open.
 
 <p align="center">
   <a href="docs/screenshots/transfer-key.png"><img src="docs/screenshots/transfer-key.png" width="32%" alt="Secure Share prompt with an empty transfer key field"></a>
-  <a href="docs/screenshots/transfer-gallery.png"><img src="docs/screenshots/transfer-gallery.png" width="32%" alt="Unlocked gallery with three of eight files selected and Lock in the top right"></a>
+  <a href="docs/screenshots/transfer-gallery.png"><img src="docs/screenshots/transfer-gallery.png" width="32%" alt="Unlocked gallery with three files selected and Lock after Scan in the bottom bar"></a>
   <a href="docs/screenshots/deduplicate.png"><img src="docs/screenshots/deduplicate.png" width="32%" alt="Deduplicate dialog with Keep newest selected and Continue enabled"></a>
 </p>
 
@@ -71,7 +76,7 @@ Tap the palette icon in the top right to open **App colors**. **Snap Copy** uses
 
 Saving new files in Downloads needs no storage permission. Snap Copy keeps any folder you selected through **Browse folders**. Files saved under the previous default stay in `Download/Snap Copy/`. To use that folder again, choose it through **Browse folders**.
 
-If the folder provider leaves out information needed to save files safely, choose another folder and retry.
+For a custom folder, Snap Copy reads existing names once per batch. If a name is taken, it tries numbered copies such as `photo (1).jpg` and remembers where to continue for the next file. If the folder provider leaves out information needed to save files safely, choose another folder and retry.
 
 Tap **Deduplicate** to find identical files in the save folder, even if their names differ. Choose **Keep newest** or **Keep oldest**. Snap Copy uses the last modified date, then the filename and file identifier to break ties. Tap **Continue** to scan. Review the count and total size before tapping **Delete**. The results show how many files were deleted or skipped. Cancelling stops further deletions. Snap Copy can’t restore files it has already deleted.
 
@@ -85,7 +90,7 @@ The bundled QR scanner works offline and accepts only Snap Copy transfer links. 
 
 Pull down on the header to refresh the transfer and retry missing previews without losing your place. At the top of the gallery, you can also pull down on the file grid. **Files refreshed** appears briefly near the top of the screen when the refresh succeeds. If it fails, tap **Retry** in the gallery.
 
-Snap Copy also refreshes when you return to the app. A refresh keeps selections and download results for unchanged files. Within an unlocked Secure Share gallery, pulling down reuses loaded previews for unchanged files and retries failed previews. A file with a new size or expiry time starts selected again. Downloads skip files that expire before their turn.
+Standard Share also refreshes when you return to the app. A refresh keeps selections and download results for unchanged files. Within an unlocked Secure Share gallery, pulling down reuses loaded previews for unchanged files and retries failed previews. A file with a new size or expiry time starts selected again. Downloads skip files that expire before their turn.
 
 The header shows the first image with a working preview in the transfer’s original order, even when the first file is a document. If the transfer is empty or all previews are unavailable, the header shows the bundled Snap Copy artwork. Wide photos fill a row and narrower photos share the available width. Every tile displays its filename. A file can still be saved if its preview is unavailable.
 
@@ -122,7 +127,7 @@ To install the debug APK or run the device tests, connect an unlocked test devic
 The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Both lint reports are under `app/build/reports/`. To run the IDE inspections, use **Code → Inspect Code** in the synced Android Studio project.
 
 - JVM tests cover transfer links, key entry, selection, refreshes, progress, cancellation and retries. MockWebServer exercises file lists, secure manifests and streamed downloads. Robolectric checks Android 8 behavior and providers that return extra, reordered or missing folder metadata.
-- Device tests cover QR scanning, app links, gallery layout, rotation, screen dimming, launcher icons, storage and duplicate confirmation. Secure Share tests use the web client’s sample data and check that locking the gallery cancels a shared preview request.
+- Device tests cover QR scanning, app links, gallery layout, rotation, screen dimming, launcher icons, storage and duplicate confirmation. Secure Share tests use local samples and check the color controls, manual locking, returning from the folder picker, clearing typed keys and cancelling preview requests.
 - [Test the signed APK](docs/github-releases.md#verify-the-release-apk) to check scanning, secure downloads and duplicate cleanup after release optimization. Use the six [sample photos](app/src/debug/res/drawable-nodpi/) to compare downloaded files with the originals.
 
 The six [debug previews](app/src/debug/java/cc/snapcopy/app/ui/TransferGalleryPreview.kt) use bundled sample photos and an empty key field. To regenerate the screenshots without accessing a real transfer, run the Android CLI from the repository root in PowerShell.
@@ -165,8 +170,8 @@ See the [GitHub release guide](docs/github-releases.md) for signing, testing and
 
 This build declares `MANAGE_EXTERNAL_STORAGE` for duplicate cleanup in Downloads. Before submitting to Google Play, review the [All files access policy](https://support.google.com/googleplay/android-developer/answer/10467955), confirm eligibility and obtain approval through the Permissions Declaration Form. A build with this permission requires approval even when users can decline access.
 
-1. Set the release version and increment `versionCode` for each Play upload. Run `.\gradlew.bat :app:bundleRelease` to build the optimized bundle at `app/build/outputs/bundle/release/app-release.aab`.
-2. Use Android Studio’s **Generate Signed App Bundle or APK → Android App Bundle** with your upload key for a Play submission. Keep the keystore and its credentials outside the repository. The command-line release build produces an unsigned bundle. Use the [512 × 512 icon](store/play-icon.png), [1024 × 500 feature graphic](store/play-feature.png) and [phone screenshots](store/phone-screenshots/) for the Play listing. The [alternative icon backgrounds](docs/store-icons/) are for comparison. [Play App Signing](https://developer.android.com/studio/publish/app-signing)
+1. Set the release version and increment `versionCode` for each Play upload. If the APK signing key is also your Play upload key, run `.\scripts\build-release.ps1 -IncludePlayBundle` on Windows. The [release script](scripts/build-release.ps1) verifies the signed APK and writes the signed Play bundle and checksum under `build/play-release/<versionName>-<versionCode>/`. The intermediate bundle from `.\gradlew.bat :app:bundleRelease` is unsigned.
+2. If Play uses a separate upload key, use Android Studio’s **Generate Signed App Bundle or APK → Android App Bundle** with that key. Keep signing credentials out of version control. Use the [512 × 512 icon](store/play-icon.png), [1024 × 500 feature graphic](store/play-feature.png) and [phone screenshots](store/phone-screenshots/) for the Play listing. The [alternative icon backgrounds](docs/store-icons/) are for comparison. [Play App Signing](https://developer.android.com/studio/publish/app-signing)
 3. Start with [assetlinks.json](assetlinks.json), which contains the GitHub APK’s signing fingerprint. If Google Play uses another key, add the SHA-256 fingerprint from **App signing key certificate** in Play Console to the same `sha256_cert_fingerprints` array. Keep the existing fingerprint so both builds can open verified links. [Android website association guide](https://developer.android.com/training/app-links/configure-assetlinks)
 4. Serve the file at `https://snapcopy.cc/.well-known/assetlinks.json` with HTTP 200 and the `application/json` content type. Route this path ahead of the website’s HTML fallback.
 
@@ -183,7 +188,7 @@ On a Galaxy, scan a new transfer with the app closed, then scan a second transfe
 
 Anyone with a Standard Share link or QR code can view previews and download available files. Secure Share also requires a key to read the contents. Share that key separately from the link.
 
-Snap Copy scans QR codes on your device. On Android 13 and newer, Snap Copy asks Android to hide transfer previews in Recent apps. Secure Share also requests screenshot protection while the key prompt or gallery is open. **Lock** closes the gallery. It leaves saved files readable in the folder you chose.
+Snap Copy scans QR codes on your device. On Android 13 and newer, Snap Copy asks Android to hide transfer previews in Recent apps. Secure Share also requests screenshot protection while the key prompt or gallery is open. Switching apps or tapping **Lock** closes the secure gallery. Saved files remain readable in the folder you chose.
 
 The [Android privacy policy](PRIVACY.MD) explains what the service receives, how the app handles transfer keys and downloads, and what the scanner and duplicate cleanup can access. The [Snap Copy Privacy Policy](https://snapcopy.cc/privacy-policy) explains how the service stores and removes files and how to contact us with privacy questions.
 

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## [2.0.2] - Draft
+
+<en-US>
+- Secure galleries ask for the key again when you return after switching apps or going Home.
+- Find Lock after Scan in the bottom bar. The App colors button stays in the top right.
+- Use less memory when loading secure previews and checking for duplicates.
+- Save files with matching names more efficiently in a custom folder.
+</en-US>
+
 ## [2.0.1] - Draft
 
 <en-US>

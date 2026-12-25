@@ -9,6 +9,7 @@ import okhttp3.Response
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.Closeable
+import java.io.DataInputStream
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
@@ -158,8 +159,11 @@ class SecureApi(
         verified(!source.request(encryptedSize(chunkSize.toLong()) + 1))
         val size = originalSize(source.buffer.size)
         val stream = session.stream(source.inputStream(), slug, size, preview = true, requests)
-        stream.use { input ->
-          val bytes = input.readBytes()
+        DataInputStream(stream).use { input ->
+          // The record is bounded above. Read directly into the final preview buffer.
+          val bytes = ByteArray(size.toInt())
+          input.readFully(bytes)
+          verified(input.read() == -1) // Authenticate the final record even for empty previews.
           requests.checkActive()
           verified(keys === session && expiresAt > Instant.now())
           bytes

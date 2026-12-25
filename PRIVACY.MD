@@ -18,7 +18,9 @@ You need the transfer key as well as the link or QR code. Share them separately.
 
 The service can see encrypted filenames, the sizes of encrypted files and expiry times. Your device decrypts filenames and previews for display and decrypts selected files as you download them.
 
-The unlocked session stays in memory. Switching apps can leave the gallery unlocked. Tap **Lock** to require the key again. The session also ends when you change transfers, the transfer expires or Android restarts the app process.
+The unlocked session stays in memory. Snap Copy hides the secure gallery when you go Home or switch apps and asks for the key again when you return. An active download can keep using the session until it finishes or you cancel it. Opening the scanner, folder picker or access settings from Snap Copy keeps the session open.
+
+To lock the gallery immediately, tap **Lock** after **Scan** in the bottom bar. Opening **App colors** keeps the gallery unlocked. If you leave the app while entering a key, the field is empty when you return. The session also ends when you change transfers, the transfer expires or Android restarts the app process.
 
 ## Screen privacy
 
@@ -47,7 +49,7 @@ On Android 11 and newer, checking Downloads requires **All files access**. Andro
 
 On Android 10, Snap Copy asks for folder access to check Downloads. When you select a custom folder, Snap Copy uses the permission you already granted for that folder.
 
-When you tap **Continue**, the app compares files of the same size on your device. It does not send their contents or fingerprints to Snap Copy. You review the count and total size before tapping **Delete**. The app rechecks both copies and skips files that have changed or can no longer be read. Cancelling stops further deletions. Snap Copy cannot undo completed deletions.
+When you tap **Continue**, Snap Copy compares files of the same size on your device. It keeps the comparison results in memory and does not send file contents or fingerprints to the service. You review the count and total size before tapping **Delete**. Snap Copy compares each pair byte for byte and rechecks file information before deleting a copy. It skips files that have changed or can no longer be read. Cancelling stops further deletions. Snap Copy cannot undo completed deletions.
 
 ## Service retention and contact
 

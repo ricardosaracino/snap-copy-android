@@ -47,9 +47,17 @@ import cc.snapcopy.app.ui.ThemeDialog
 import cc.snapcopy.app.ui.TransferKeyDialog
 import cc.snapcopy.app.ui.useSystemColors
 
+private enum class GalleryDialog {
+
+  COLORS,
+  FOLDER,
+}
+
 class MainActivity : ComponentActivity() {
 
   private var starts by mutableIntStateOf(0)
+
+  private var openingChildActivity = false
 
   private val model by viewModels<GalleryViewModel> {
 
@@ -123,8 +131,10 @@ class MainActivity : ComponentActivity() {
             }
           }
 
-        var showColors by rememberSaveable(state.id, state.secure) { mutableStateOf(false) }
-        var showFolders by rememberSaveable(state.id, state.secure) { mutableStateOf(false) }
+        val needsKey = state.keyPrompt != null
+        var dialog by rememberSaveable(state.id, state.secure, needsKey) {
+          mutableStateOf<GalleryDialog?>(null)
+        }
 
         val picker =
           rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
@@ -141,17 +151,8 @@ class MainActivity : ComponentActivity() {
 
           if (state.launchPicker) {
             model.pickerLaunched()
-
-            try {
-
-              picker.launch((model.currentDestination as? Destination.Folder)?.uri?.toUri())
-
-            } catch (_: ActivityNotFoundException) {
-
-              model.pickerUnavailable()
-            } catch (_: SecurityException) {
-
-              model.pickerUnavailable()
+            launchStorageActivity(model::pickerUnavailable) {
+              picker.openChild((model.currentDestination as? Destination.Folder)?.uri?.toUri())
             }
           }
         }
@@ -171,17 +172,17 @@ class MainActivity : ComponentActivity() {
             if (model.currentDestination == null) {
               model.folder()
             } else {
-              showFolders = true
+              dialog = GalleryDialog.FOLDER
             }
           },
           onDeduplicate = model::deduplicate,
-          onColors = { showColors = true },
+          onColors = { dialog = GalleryDialog.COLORS },
           onRelock = model::relock,
           onScan = {
 
             if (!scanOpen && !model.state.value.locked) {
               scanOpen = true
-              camera.launch(Intent(this, QrCameraActivity::class.java))
+              camera.openChild(Intent(this, QrCameraActivity::class.java))
             }
           },
           scanBusy = scanOpen,
@@ -191,8 +192,9 @@ class MainActivity : ComponentActivity() {
           onDismissNotice = model::dismissNotice,
         )
 
-        state.keyPrompt?.let { prompt ->
-          key(state.id) {
+        state.keyPrompt?.takeUnless { state.locked }?.let { prompt ->
+          // Discard even a partially entered key when the app is reopened.
+          key(state.id, starts) {
             TransferKeyDialog(prompt, onUnlock = model::unlock, onCancel = model::dismissKey)
           }
         }
@@ -207,24 +209,24 @@ class MainActivity : ComponentActivity() {
           )
         }
 
-        if (showColors && state.keyPrompt == null) {
+        if (dialog == GalleryDialog.COLORS && !needsKey) {
           ThemeDialog(
             systemColors = systemColors,
             onSelect = {
               useSystemColors = it
               systemColors = it
-              showColors = false
+              dialog = null
             },
-            onDismiss = { showColors = false },
+            onDismiss = { dialog = null },
           )
         }
 
-        if (showFolders && (state.keyPrompt == null)) {
+        if (dialog == GalleryDialog.FOLDER && !needsKey) {
           model.currentDestination?.let { current ->
 
             SaveLocationDialog(
               current = current,
-              onDismiss = { showFolders = false },
+              onDismiss = { dialog = null },
               onDownloads = model::useDownloads,
               onBrowse = model::folder,
             )
@@ -234,27 +236,40 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  private fun <I> ActivityResultLauncher<I>.openChild(input: I) {
+
+    launch(input)
+    openingChildActivity = true
+  }
+
   private fun requestCleanupAccess(
     access: CleanupAccess,
     launcher: ActivityResultLauncher<Intent>,
   ) {
 
-    try {
+    launchStorageActivity(model::cleanupAccessUnavailable) {
       if (access == CleanupAccess.ALL_FILES && Build.VERSION.SDK_INT >= 30) {
         val action = Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION
         try {
-          launcher.launch(Intent(action, "package:$packageName".toUri()))
+          launcher.openChild(Intent(action, "package:$packageName".toUri()))
         } catch (_: ActivityNotFoundException) {
           // Some devices only expose the list of apps with special access.
-          launcher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+          launcher.openChild(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
         }
       } else {
-        launcher.launch(OpenDocumentTree().createIntent(this, downloadsPickerStart()))
+        launcher.openChild(OpenDocumentTree().createIntent(this, downloadsPickerStart()))
       }
+    }
+  }
+
+  private inline fun launchStorageActivity(onUnavailable: () -> Unit, launch: () -> Unit) {
+
+    try {
+      launch()
     } catch (_: ActivityNotFoundException) {
-      model.cleanupAccessUnavailable()
+      onUnavailable()
     } catch (_: SecurityException) {
-      model.cleanupAccessUnavailable()
+      onUnavailable()
     }
   }
 
@@ -264,6 +279,21 @@ class MainActivity : ComponentActivity() {
     starts++
 
     super.onStart()
+  }
+
+  override fun onResume() {
+
+    super.onResume()
+    openingChildActivity = false
+  }
+
+  override fun onStop() {
+
+    // The scanner, folder picker and access settings are part of the current transfer.
+    if (!isChangingConfigurations && !openingChildActivity) {
+      model.onBackground()
+    }
+    super.onStop()
   }
 
   override fun onSaveInstanceState(outState: Bundle) {

@@ -2,9 +2,15 @@ package cc.snapcopy.app.ui
 
 import cc.snapcopy.app.data.TransferFile
 
-/** A zero aspect records a failed decode. An unmeasured thumbnail can still load. */
+/** Unmeasured previews use a portrait ratio. Zero marks a failed decode. */
+private fun TransferFile.previewRatio(aspects: Map<TransferFile, Float>): Float {
+
+  if (thumbnailUrl == null && securePreview == null) return 0f
+  return aspects[this] ?: .8f
+}
+
 internal fun TransferFile.hasPreview(aspects: Map<TransferFile, Float>): Boolean =
-  (thumbnailUrl != null || securePreview != null) && (aspects[this] != 0f)
+  previewRatio(aspects) > 0f
 
 internal fun coverFile(
   files: List<TransferFile>,
@@ -27,11 +33,7 @@ internal fun mosaic(
     val count = end - rowStart
 
     for (index in rowStart until end) {
-      val span = columns / count + if (index - rowStart < columns % count) {
-        1
-      } else {
-        0
-      }
+      val span = columns / count + if (index - rowStart < columns % count) 1 else 0
 
       add(Tile(files[index], span, rowRatio))
     }
@@ -43,15 +45,8 @@ internal fun mosaic(
 
   files.forEachIndexed { index, file ->
 
-    val ratio = if (file.thumbnailUrl == null && file.securePreview == null) {
-      1f
-    } else {
-      when (val measured = aspects[file]) {
-        null -> 0.8f
-        0f -> 1f
-        else -> measured
-      }
-    }
+    val preview = file.previewRatio(aspects)
+    val ratio = if (preview > 0f) preview else 1f
 
     if (ratio > 1f) {
       finishRow(index)

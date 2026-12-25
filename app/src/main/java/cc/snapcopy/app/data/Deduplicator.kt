@@ -2,8 +2,8 @@ package cc.snapcopy.app.data
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.DataInputStream
@@ -69,12 +69,12 @@ class Deduplicator internal constructor(
       if (!file.canDelete || file.size < 0 || file.modified <= 0) {
         skipped++
       } else {
-        bySize.getOrPut(file.size) { mutableListOf() }.add(file)
+        bySize.getOrPut(file.size) { ArrayList(1) }.add(file)
       }
     }
 
-    val candidates = bySize.values.filter { it.size > 1 }
-    val total = candidates.sumOf { it.size }
+    bySize.values.removeAll { it.size == 1 }
+    val total = bySize.values.sumOf { it.size }
     val duplicates = mutableListOf<Duplicate>()
     var checked = 0
     progress(checked, total)
@@ -83,34 +83,31 @@ class Deduplicator internal constructor(
     // Providers can report the same modification time for an entire batch.
     val byAge = compareBy(SavedFile::modified, SavedFile::name, SavedFile::uri)
     val comparator = if (order == DeleteOrder.OLDEST_FIRST) byAge else byAge.reversed()
-    val buffer = ByteArray(64 * 1024)
+    val hasher = FileHasher()
 
-    for (sameSize in candidates) {
+    for (sameSize in bySize.values) {
       val groups = mutableMapOf<String, MutableList<SavedFile>>()
 
       for (file in sameSize) {
         ensureActive()
-        val hash = tryFile { storage.open(file).use { fingerprint(it, file.size, buffer) } }
+        val hash = tryFile { storage.open(file).use { hasher.fingerprint(it, file.size) } }
 
         if (hash == null) {
           skipped++
         } else {
-          groups.getOrPut(hash) { mutableListOf() }.add(file)
+          groups.getOrPut(hash) { ArrayList(1) }.add(file)
         }
         progress(++checked, total)
       }
 
-      for (group in groups) {
-        val copies = group.value
-        if (copies.size < 2) {
-          continue
-        }
+      for ((hash, copies) in groups) {
+        if (copies.size < 2) continue
 
         copies.sortWith(comparator)
         val keep = copies.last()
 
         for (index in 0 until copies.lastIndex) {
-          duplicates.add(Duplicate(keep, copies[index], group.key))
+          duplicates.add(Duplicate(keep, copies[index], hash))
         }
       }
     }
@@ -124,8 +121,7 @@ class Deduplicator internal constructor(
 
     // Only consider the confirmed pairs that still belong to this folder.
     val current = storage.list(plan.destination).associateBy(SavedFile::uri)
-    val buffer = ByteArray(64 * 1024)
-    val comparison = ByteArray(buffer.size)
+    val hasher = FileHasher(compare = true)
     var deleted = 0
 
     plan.duplicates.forEachIndexed { index, duplicate ->
@@ -136,7 +132,7 @@ class Deduplicator internal constructor(
         val removed = tryFile {
           val verified = storage.open(keep).use { original ->
             storage.open(remove).use { copy ->
-              fingerprint(original, keep.size, buffer, copy, comparison) == hash
+              hasher.fingerprint(original, keep.size, copy) == hash
             }
           }
 
@@ -152,41 +148,40 @@ class Deduplicator internal constructor(
     deleted
   }
 
-  // Before deletion, compare both streams byte for byte and check the original scan's hash.
-  private fun CoroutineScope.fingerprint(
-    source: InputStream,
-    size: Long,
-    buffer: ByteArray,
-    copy: InputStream? = null,
-    comparison: ByteArray? = null,
-  ): String? {
+  // Each scan or deletion owns its buffers and digest, including when operations overlap.
+  private class FileHasher(compare: Boolean = false) {
 
-    val input = DataInputStream(source)
-    val other = copy?.let { DataInputStream(it) }
-    val digest = MessageDigest.getInstance("SHA-256")
-    var remaining = size
+    private val buffer = ByteArray(64 * 1024)
+    private val comparison = if (compare) ByteArray(buffer.size) else null
+    private val digest = MessageDigest.getInstance("SHA-256")
 
-    while (remaining > 0) {
-      ensureActive()
-      val count = minOf(remaining, buffer.size.toLong()).toInt()
-      input.readFully(buffer, 0, count)
-      if (other != null) {
-        requireNotNull(comparison)
-        other.readFully(comparison, 0, count)
-        for (index in 0 until count) {
-          if (buffer[index] != comparison[index]) {
-            return null
+    suspend fun fingerprint(source: InputStream, size: Long, copy: InputStream? = null): String? {
+
+      val input = DataInputStream(source)
+      val other = copy?.let(::DataInputStream)
+      // A previous stream may have failed or differed halfway through a file.
+      digest.reset()
+      var remaining = size
+
+      while (remaining > 0) {
+        currentCoroutineContext().ensureActive()
+        val count = minOf(remaining, buffer.size.toLong()).toInt()
+        input.readFully(buffer, 0, count)
+        if (other != null) {
+          // Check the pair byte for byte as well as matching the original scan's hash.
+          requireNotNull(comparison)
+          other.readFully(comparison, 0, count)
+          for (index in 0 until count) {
+            if (buffer[index] != comparison[index]) return null
           }
         }
+        digest.update(buffer, 0, count)
+        remaining -= count
       }
-      digest.update(buffer, 0, count)
-      remaining -= count
-    }
 
-    if ((input.read() != -1) || ((other != null) && (other.read() != -1))) {
-      return null
+      if (input.read() != -1 || (other != null && other.read() != -1)) return null
+      return digest.digest().toHexString()
     }
-    return digest.digest().toHexString()
   }
 
   // A missing file or a provider error must not turn a partial read into a match.

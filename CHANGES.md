@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+## [2.0.2] - Draft
+
+### Improved
+
+- Reuse the next available filename suffix when saving several files with the same name in a custom folder. A failed file creation leaves the name available for retry.
+- Read file type, size and modification time together in Downloads. Reuse the digest and buffers within each duplicate scan and deletion, and keep the final byte comparison and metadata checks.
+- Read secure previews into a single output buffer and verify the final record even for empty previews.
+
+### Fixed
+
+- Move **Lock** after **Scan** in the bottom bar to prevent accidental locking. **App colors** stays in the top right in both sharing modes and preserves file selections.
+
+### Security
+
+- Lock Secure Share when the gallery goes into the background. Require a fresh key on return and clear partial key entries. Keep the gallery hidden while a download finishes. Preserve the session during rotation and trips to the scanner, folder picker or access settings.
+
+### Technical Changes
+
+- Separate gallery state and selection rules from transfer operations. Share error handling, dialog state and preview sizing across screens.
+- Cover secure gallery navigation, interrupted unlocks, duplicate scans with partial reads and filename collisions in regression tests.
+- Refresh the Android privacy policy, README, architecture diagram, screenshots and Play listing images.
+- Set version 2.0.2 (code 14) and add an optional signed Play bundle to the release script. Verify both artifacts and generate SHA-256 checksums.
+
 ## [2.0.1] - Draft
 
 ### Improved

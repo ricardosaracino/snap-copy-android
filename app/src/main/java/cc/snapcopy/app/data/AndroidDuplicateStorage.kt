@@ -1,7 +1,6 @@
 package cc.snapcopy.app.data
 
 import android.content.Context
-import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -17,6 +16,7 @@ import java.io.InputStream
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import java.nio.file.attribute.BasicFileAttributes
 
 internal class AndroidDuplicateStorage(private val context: Context) : DuplicateStorage {
 
@@ -24,7 +24,7 @@ internal class AndroidDuplicateStorage(private val context: Context) : Duplicate
 
   override suspend fun list(destination: Destination): List<SavedFile> {
 
-    if (destination is Destination.Folder) return documents(destination.uri.toUri(), null)
+    if (destination is Destination.Folder) return documents(destination.uri.toUri())
 
     val directory = downloads(destination)
     val files = directory.listFiles() ?: throw IOException("Couldn’t read Downloads.")
@@ -95,79 +95,84 @@ internal class AndroidDuplicateStorage(private val context: Context) : Duplicate
   private fun snapshot(directory: File, file: File): SavedFile? {
 
     if (
-      file.parentFile != directory || Files.isSymbolicLink(file.toPath()) || !file.isFile ||
+      file.parentFile != directory ||
       file.name.startsWith(".pending-") || file.name.startsWith(".trashed-")
     ) {
       return null
     }
+    // Read type, size and time together. A symlink must never stand in for a regular file.
+    val attributes = try {
+      Files.readAttributes(
+        file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS,
+      )
+    } catch (_: IOException) {
+      return null
+    }
+    if (!attributes.isRegularFile) return null
     return SavedFile(
       file.toURI().toString(),
       file.name,
-      file.length(),
-      file.lastModified(),
+      attributes.size(),
+      attributes.lastModifiedTime().toMillis(),
       file.canWrite(),
     )
   }
 
-  private suspend fun documents(tree: Uri, file: Uri?): List<SavedFile> {
+  private val columns = arrayOf(
+    Document.COLUMN_DOCUMENT_ID,
+    Document.COLUMN_DISPLAY_NAME,
+    Document.COLUMN_SIZE,
+    Document.COLUMN_LAST_MODIFIED,
+    Document.COLUMN_MIME_TYPE,
+    Document.COLUMN_FLAGS,
+  )
+
+  private suspend fun documents(tree: Uri, file: Uri? = null): List<SavedFile> {
 
     val root = DocumentsContract.getTreeDocumentId(tree)
     val uri = file ?: DocumentsContract.buildChildDocumentsUriUsingTree(tree, root)
-    val columns = arrayOf(
-      Document.COLUMN_DOCUMENT_ID,
-      Document.COLUMN_DISPLAY_NAME,
-      Document.COLUMN_SIZE,
-      Document.COLUMN_LAST_MODIFIED,
-      Document.COLUMN_MIME_TYPE,
-      Document.COLUMN_FLAGS,
-    )
+    val cursor = resolver.query(uri, columns, null, null, null)
+      ?: throw IOException("Couldn’t read the save folder.")
 
-    return resolver.query(uri, columns, null, null, null).readFiles(columns) { index ->
-      val id = getString(index[0])
-      val mime = getString(index[4])
-
-      if ((id == null) || (id == root) || (mime == null) || (mime == Document.MIME_TYPE_DIR)) {
-        return@readFiles null
-      }
-
-      val flags = getInt(index[5])
-      val partial = (Build.VERSION.SDK_INT >= 29) && (flags and Document.FLAG_PARTIAL != 0)
-      val deletable =
-        (flags and Document.FLAG_SUPPORTS_DELETE != 0) &&
-          (flags and Document.FLAG_VIRTUAL_DOCUMENT == 0) && !partial
-
-      savedFile(index, DocumentsContract.buildDocumentUriUsingTree(tree, id), deletable)
-    }
-  }
-
-  private fun Cursor.savedFile(index: IntArray, uri: Uri, canDelete: Boolean) =
-    SavedFile(
-      uri.toString(),
-      getString(index[1]).orEmpty(),
-      if (isNull(index[2])) -1L else getLong(index[2]),
-      if (isNull(index[3])) 0L else getLong(index[3]),
-      canDelete,
-    )
-
-  private suspend fun Cursor?.readFiles(
-    columns: Array<String>,
-    read: Cursor.(IntArray) -> SavedFile?,
-  ): List<SavedFile> {
-
-    val cursor = this ?: throw IOException("Couldn’t read the save folder.")
     return cursor.use {
-      // Some providers return additional columns or a different order. Resolve once per query.
-      val index = IntArray(columns.size) { cursor.getColumnIndex(columns[it]) }
-      if (index.any { it < 0 }) {
-        throw IOException("The save folder didn’t return the requested file information.")
+      // Resolve by name once per query. Providers can reorder columns or add extra ones.
+      fun column(name: String): Int = cursor.getColumnIndex(name).also { index ->
+        if (index < 0) {
+          throw IOException("The save folder didn’t return the requested file information.")
+        }
       }
-      val files = mutableListOf<SavedFile>()
 
+      val id = column(Document.COLUMN_DOCUMENT_ID)
+      val name = column(Document.COLUMN_DISPLAY_NAME)
+      val size = column(Document.COLUMN_SIZE)
+      val modified = column(Document.COLUMN_LAST_MODIFIED)
+      val mime = column(Document.COLUMN_MIME_TYPE)
+      val flags = column(Document.COLUMN_FLAGS)
+      val files = mutableListOf<SavedFile>()
       while (cursor.moveToNext()) {
         currentCoroutineContext().ensureActive()
-        cursor.read(index)?.let(files::add)
+        val child = cursor.getString(id) ?: continue
+        val type = cursor.getString(mime) ?: continue
+        if (child == root || type == Document.MIME_TYPE_DIR) continue
+
+        files.add(
+          SavedFile(
+            DocumentsContract.buildDocumentUriUsingTree(tree, child).toString(),
+            cursor.getString(name).orEmpty(),
+            if (cursor.isNull(size)) -1L else cursor.getLong(size),
+            if (cursor.isNull(modified)) 0L else cursor.getLong(modified),
+            canDelete(cursor.getInt(flags)),
+          ),
+        )
       }
       files
     }
+  }
+
+  private fun canDelete(flags: Int): Boolean {
+
+    val partial = Build.VERSION.SDK_INT >= 29 && flags and Document.FLAG_PARTIAL != 0
+    return flags and Document.FLAG_SUPPORTS_DELETE != 0 &&
+      flags and Document.FLAG_VIRTUAL_DOCUMENT == 0 && !partial
   }
 }

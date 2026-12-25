@@ -173,17 +173,11 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
         } ?: throw IOException("Could not read the selected folder.")
       }
 
-    val displayName = availableName(name, names)
-
-    requests.checkActive()
-
-    val uri =
+    return names.create(name) { displayName ->
+      requests.checkActive()
       DocumentsContract.createDocument(resolver, root(tree), mime, displayName)
         ?: throw IOException("Could not create a file in the selected folder.")
-
-    names.add(displayName)
-
-    return uri
+    }
   }
 
   override fun write(
@@ -348,23 +342,25 @@ internal suspend fun ContentResolver.folderDisplayName(tree: Uri): String? =
     }
   }
 
-internal fun availableName(name: String, existing: Set<String>): String {
+internal class FolderNames(val tree: String, private val existing: MutableSet<String>) {
 
-  if (name !in existing) {
-    return name
+  private val nextSuffix = mutableMapOf<String, Int>()
+
+  // A failed creation must leave its name available for the next file in this batch.
+  fun <T> create(name: String, write: (String) -> T): T {
+
+    if (name !in existing) return write(name).also { existing.add(name) }
+
+    val extension = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+    val stem = name.take(extension)
+    val suffix = name.drop(extension)
+    var number = nextSuffix[name] ?: 1
+    while ("$stem ($number)$suffix" in existing) number++
+
+    val candidate = "$stem ($number)$suffix"
+    return write(candidate).also {
+      existing.add(candidate)
+      nextSuffix[name] = number + 1
+    }
   }
-
-  val extension = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
-
-  val stem = name.take(extension)
-
-  val suffix = name.drop(extension)
-
-  var number = 1
-
-  while ("$stem ($number)$suffix" in existing) {
-    number++
-  }
-
-  return "$stem ($number)$suffix"
 }

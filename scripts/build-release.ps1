@@ -4,7 +4,8 @@ param(
   [string]$KeystorePath,
   [string]$KeyAlias = 'snapcopy-release',
   [string]$PasswordFile,
-  [string]$SdkPath = $env:ANDROID_HOME
+  [string]$SdkPath = $env:ANDROID_HOME,
+  [switch]$IncludePlayBundle
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,6 +14,18 @@ Set-StrictMode -Version Latest
 $projectRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $buildDirectory = Join-Path $projectRoot 'app/build/outputs/apk/release'
 $releaseDirectory = Join-Path $projectRoot 'releases/latest/download'
+
+function Write-SnapCopyArtifact([string]$File, [string]$Directory) {
+  $name = [System.IO.Path]::GetFileName($File)
+  $output = Join-Path $Directory $name
+  $checksum = (Get-FileHash -Algorithm SHA256 -LiteralPath $File).Hash.ToLowerInvariant()
+  Set-Content -LiteralPath "$File.sha256" -Value "$checksum  $name" -Encoding ASCII
+  New-Item -ItemType Directory -Path $Directory -Force | Out-Null
+  Move-Item -LiteralPath $File -Destination $output -Force
+  Move-Item -LiteralPath "$File.sha256" -Destination "$output.sha256" -Force
+  Write-Output "Ready: $output"
+  Write-Output "SHA-256: $checksum"
+}
 
 if (-not $KeystorePath) {
   $KeystorePath = Join-Path $projectRoot '.signing/snapcopy-release.p12'
@@ -49,11 +62,18 @@ $buildTools = Join-Path $SdkPath 'build-tools/36.0.0'
 $zipalign = Join-Path $buildTools 'zipalign.exe'
 $apksigner = Join-Path $buildTools 'apksigner.bat'
 
-foreach ($tool in @($zipalign, $apksigner)) {
-  if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) {
-    throw "Missing Android Build Tools 36.0.0: $tool"
-  }
+$tools = @($zipalign, $apksigner)
+$tasks = @(':app:assembleRelease', ':app:lintRelease', ':app:testDebugUnitTest')
+if ($IncludePlayBundle) {
+  $jarsigner = Join-Path $env:JAVA_HOME 'bin/jarsigner.exe'
+  $tools += $jarsigner
+  $tasks += ':app:bundleRelease'
+}
 
+foreach ($tool in $tools) {
+  if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) {
+    throw "Missing signing tool: $tool"
+  }
 }
 
 # Resolve caller-supplied relative paths before moving to the project root.
@@ -73,7 +93,7 @@ Push-Location $projectRoot
 
 try {
 
-  & (Join-Path $projectRoot 'gradlew.bat') :app:assembleRelease :app:lintRelease :app:testDebugUnitTest --console=plain
+  & (Join-Path $projectRoot 'gradlew.bat') @tasks --console=plain
 
   if ($LASTEXITCODE -ne 0) {
     throw 'Release build or checks failed.'
@@ -87,6 +107,15 @@ try {
 
   $release = $metadata.elements[0]
   $unsignedApk = Join-Path $buildDirectory $release.outputFile
+  if ($IncludePlayBundle) {
+    $unsignedBundle = Join-Path $projectRoot 'app/build/outputs/bundle/release/app-release.aab'
+    if (-not (Test-Path -LiteralPath $unsignedBundle -PathType Leaf)) {
+      throw 'Gradle did not produce a release bundle.'
+    }
+    $version = "$($release.versionName)-$($release.versionCode)"
+    if ($version -match '[/\\:]') { throw 'Invalid release directory name.' }
+    $bundleDirectory = Join-Path $projectRoot "build/play-release/$version"
+  }
 
   & (Join-Path $PSScriptRoot 'check-release-apk.ps1') -ApkPath $unsignedApk -SdkPath $SdkPath
 
@@ -122,6 +151,17 @@ try {
     throw 'APK signing failed.'
   }
 
+  if ($IncludePlayBundle) {
+    $signedBundle = Join-Path $temporaryDirectory 'app-release.aab'
+    $storeOptions = @('-keystore', $KeystorePath, '-storepass:env', 'SNAPCOPY_APK_STORE_PASSWORD')
+    & $jarsigner @storeOptions -keypass:env SNAPCOPY_APK_KEY_PASSWORD -signedjar $signedBundle $unsignedBundle $KeyAlias
+    if ($LASTEXITCODE -ne 0) { throw 'Play bundle signing failed.' }
+
+    # Verify every entry against the same alias used by the APK.
+    & $jarsigner -verify -strict @storeOptions $signedBundle $KeyAlias
+    if ($LASTEXITCODE -ne 0) { throw 'Play bundle signature verification failed.' }
+  }
+
   $env:SNAPCOPY_APK_STORE_PASSWORD = $previousStorePassword
   $env:SNAPCOPY_APK_KEY_PASSWORD = $previousKeyPassword
 
@@ -148,15 +188,11 @@ try {
     throw 'Signed APK alignment verification failed.'
   }
 
-  New-Item -ItemType Directory -Path $releaseDirectory -Force | Out-Null
-  $outputApk = Join-Path $releaseDirectory 'snapcopy.apk'
-  $checksum = (Get-FileHash -Algorithm SHA256 -LiteralPath $signedApk).Hash.ToLowerInvariant()
-  Set-Content -LiteralPath (Join-Path $temporaryDirectory 'snapcopy.apk.sha256') -Value "$checksum  snapcopy.apk" -Encoding ASCII
-  Move-Item -LiteralPath $signedApk -Destination $outputApk -Force
-  Move-Item -LiteralPath (Join-Path $temporaryDirectory 'snapcopy.apk.sha256') -Destination "$outputApk.sha256" -Force
-  Write-Output "Ready: $outputApk"
   Write-Output "Version: $($release.versionName) (code $($release.versionCode))"
-  Write-Output "SHA-256: $checksum"
+  Write-SnapCopyArtifact -File $signedApk -Directory $releaseDirectory
+  if ($IncludePlayBundle) {
+    Write-SnapCopyArtifact -File $signedBundle -Directory $bundleDirectory
+  }
 
 } finally {
 
@@ -172,7 +208,13 @@ try {
   }
 
   if ($temporaryDirectory -and (Test-Path -LiteralPath $temporaryDirectory)) {
-    Remove-Item -LiteralPath $temporaryDirectory -Recurse -Force
+    $staging = Get-Item -LiteralPath $temporaryDirectory -Force
+    if ($staging.Parent.FullName -ne [System.IO.Path]::GetFullPath($buildDirectory) -or
+        $staging.Name -notmatch '^\.signing-[0-9a-f]{32}$' -or
+        $staging.Attributes.HasFlag([System.IO.FileAttributes]::ReparsePoint)) {
+      throw 'Unexpected signing directory.'
+    }
+    Remove-Item -LiteralPath $staging.FullName -Recurse -Force
   }
 
   Pop-Location

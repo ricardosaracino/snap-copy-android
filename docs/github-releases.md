@@ -25,6 +25,18 @@ To use another location for the same key, pass `-KeystorePath`, `-KeyAlias`, and
 
 Plain `:app:assembleRelease` still builds an unsigned APK. Upload the verified `snapcopy.apk` produced by the script.
 
+## Build the Play bundle with the APK
+
+If your GitHub signing key is also your registered Play upload key, add `-IncludePlayBundle` to the release command.
+
+```powershell
+.\scripts\build-release.ps1 -IncludePlayBundle
+```
+
+The script runs `:app:bundleRelease`, signs the bundle with the JDK’s `jarsigner` and verifies the signature against the same alias. It writes `app-release.aab` and `app-release.aab.sha256` under `build/play-release/<versionName>-<versionCode>/`. This folder is ignored by Git. The intermediate bundle in `app/build/outputs/bundle/release/` remains unsigned.
+
+Check the [Play release requirements](../README.md#play-release-and-verified-links) before uploading, including the All files access declaration and the upload certificate. The script does not publish either artifact.
+
 ## Verify the release APK
 
 Use a device or emulator without a debug install of Snap Copy. The optimized build needs both the bundled QR decoder and the native libraries used for Secure Share. Use a temporary save folder containing only test files.

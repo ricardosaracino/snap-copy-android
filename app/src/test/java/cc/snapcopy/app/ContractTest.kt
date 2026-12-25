@@ -1,11 +1,11 @@
 package cc.snapcopy.app
 
 import cc.snapcopy.app.data.Destination
+import cc.snapcopy.app.data.FolderNames
 import cc.snapcopy.app.data.InvalidTransferException
 import cc.snapcopy.app.data.StandardApi
 import cc.snapcopy.app.data.TransferFile
 import cc.snapcopy.app.data.TransferRequests
-import cc.snapcopy.app.data.availableName
 import cc.snapcopy.app.data.outputFilename
 import cc.snapcopy.app.data.transferLink
 import cc.snapcopy.app.ui.Tile
@@ -25,6 +25,7 @@ import okio.BufferedSink
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -124,8 +125,15 @@ class ContractTest {
         )
         assertEquals("name.bin", outputFilename(null, "../name.bin"))
         assertEquals("download", outputFilename(null, ".."))
-        assertEquals("a (2).pdf", availableName("a.pdf", setOf("a.pdf", "a (1).pdf")))
-        assertEquals(".notes (1)", availableName(".notes", setOf(".notes")))
+        val names = FolderNames("tree", mutableSetOf("a.pdf", "a (1).pdf", ".notes"))
+        assertEquals("a (2).pdf", names.create("a.pdf") { it })
+        assertEquals(".notes (1)", names.create(".notes") { it })
+        assertThrows(IOException::class.java) {
+            names.create("a.pdf") { throw IOException("Creation failed") }
+        }
+        assertEquals("a (3).pdf", names.create("a.pdf") { it })
+        assertEquals("a (4).pdf", names.create("a (4).pdf") { it })
+        assertEquals("a (5).pdf", names.create("a.pdf") { it })
     }
 
     @Test
@@ -217,14 +225,16 @@ class ContractTest {
     fun folderListingsAreScopedToTheBatchAndDestination() {
         val batch = TransferRequests()
         val names = batch.folderNames("one") { mutableSetOf("a") }
-        names.add("b")
-        assertEquals(
-            setOf("a", "b"),
-            batch.folderNames("one") { error("Unexpected second folder query") })
-        assertTrue(batch.folderNames("two") { mutableSetOf() }.isEmpty())
+        assertEquals("a (1)", names.create("a") { it })
+        val cached = batch.folderNames("one") { error("Unexpected second folder query") }
+        assertEquals("a (2)", cached.create("a") { it })
+        val other = batch.folderNames("two") { mutableSetOf() }
+        assertEquals("a", other.create("a") { it })
         batch.invalidateFolderNames()
-        assertEquals(setOf("c"), batch.folderNames("two") { mutableSetOf("c") })
-        assertTrue(TransferRequests().folderNames("two") { mutableSetOf() }.isEmpty())
+        val refreshed = batch.folderNames("two") { mutableSetOf("c") }
+        assertEquals("c (1)", refreshed.create("c") { it })
+        val freshBatch = TransferRequests().folderNames("two") { mutableSetOf() }
+        assertEquals("c", freshBatch.create("c") { it })
     }
 
     @Test

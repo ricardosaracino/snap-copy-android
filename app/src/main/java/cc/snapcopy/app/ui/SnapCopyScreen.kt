@@ -80,6 +80,7 @@ fun SnapCopyScreen(
 
   val showGallery =
     state.id != null && state.keyPrompt == null && !state.loading && state.listError == null
+  val available = !state.locked && !scanBusy
 
   val saved = remember(state.results) { state.results.values.count { it == SaveResult.Saved } }
 
@@ -177,14 +178,8 @@ fun SnapCopyScreen(
         contentColor = MaterialTheme.colorScheme.primary,
         shape = CircleShape,
       ) {
-        val enabled = !state.locked && !scanBusy
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          IconButton(onClick = onColors, enabled = enabled) {
-            Icon(painterResource(R.drawable.ic_palette), contentDescription = "App colors")
-          }
-          if (state.secure) {
-            TextButton(onClick = onRelock, enabled = enabled) { Text("Lock") }
-          }
+        IconButton(onClick = onColors, enabled = available) {
+          Icon(painterResource(R.drawable.ic_palette), contentDescription = "App colors")
         }
       }
     }
@@ -207,7 +202,6 @@ fun SnapCopyScreen(
           .padding(horizontal = 6.dp, vertical = 2.dp),
       ) {
 
-        val available = !state.locked && !scanBusy
         if (showGallery && state.files.isNotEmpty()) {
           val retry = failed > 0
           PillAction(
@@ -232,6 +226,9 @@ fun SnapCopyScreen(
         )
 
         PillAction(R.drawable.ic_qr_code, "Scan", available, onScan)
+        if (state.secure && state.keyPrompt == null) {
+          PillAction(R.drawable.ic_lock, "Lock", available, onRelock)
+        }
       }
     }
 

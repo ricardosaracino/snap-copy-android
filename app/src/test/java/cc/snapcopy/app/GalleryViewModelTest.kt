@@ -128,6 +128,7 @@ class GalleryViewModelTest {
             progress: (Long) -> Unit,
         ) {
             saves++
+            if (file.slug == pauseOn) gate.await()
         }
 
         override fun close() {
@@ -173,6 +174,77 @@ class GalleryViewModelTest {
         dispatcher.scheduler.runCurrent()
         assertFalse(secure.state.value.secure)
         assertEquals(2, listCalls)
+    }
+
+    @Test
+    fun backgroundClosesSecureSessionsAndRejectsALateUnlockForTheSameLink() {
+        val sessions = mutableListOf<Secure>()
+        val secure = GalleryViewModel(api, folders, { Secure().also(sessions::add) }) { now }
+        val link = TransferLink("one", secure = true)
+        secure.open(link)
+        secure.unlock("wait")
+        secure.onBackground()
+        secure.onForeground()
+        secure.open(link)
+        gate.complete(Unit)
+        dispatcher.scheduler.runCurrent()
+        assertTrue(sessions.single().closed)
+        assertEquals(0, sessions.single().lists)
+        assertEquals(KeyPrompt(), secure.state.value.keyPrompt)
+
+        secure.unlock("correct")
+        dispatcher.scheduler.runCurrent()
+        assertTrue(secure.state.value.files.isNotEmpty())
+        secure.onBackground()
+        assertTrue(sessions.last().closed)
+        secure.onForeground()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, sessions.last().lists)
+        assertEquals(GalleryState(id = "one", secure = true, keyPrompt = KeyPrompt()), secure.state.value)
+
+        model.onBackground()
+        model.onForeground()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(files, model.state.value.files)
+        assertEquals(2, listCalls)
+    }
+
+    @Test
+    fun backgroundHidesTheSecureGalleryUntilAnActiveDownloadFinishesAndRelocks() {
+        val session = Secure()
+        val secure = GalleryViewModel(api, folders, { session }) { now }
+        secure.open(TransferLink("one", secure = true))
+        secure.unlock("correct")
+        dispatcher.scheduler.runCurrent()
+        pauseOn = files.first().slug
+        secure.download()
+        dispatcher.scheduler.runCurrent()
+        secure.onBackground()
+        secure.onForeground()
+        assertNotNull(secure.state.value.progress)
+        assertNotNull(secure.state.value.keyPrompt)
+        assertFalse(session.closed)
+        gate.complete(Unit)
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, session.saves)
+        assertTrue(session.closed)
+        assertEquals(GalleryState(id = "one", secure = true, keyPrompt = KeyPrompt()), secure.state.value)
+    }
+
+    @Test
+    fun backgroundClearsTheSessionEvenWhenDuplicateCleanupIsOpen() {
+        val session = Secure()
+        val secure = GalleryViewModel(api, folders, { session }) { now }
+        secure.open(TransferLink("one", secure = true))
+        secure.unlock("correct")
+        dispatcher.scheduler.runCurrent()
+        secure.deduplicate()
+        secure.onBackground()
+        assertTrue(session.closed)
+        assertTrue(secure.state.value.files.isEmpty())
+        secure.onForeground()
+        secure.cancelCleanup()
+        assertEquals(KeyPrompt(), secure.state.value.keyPrompt)
     }
 
     @Test

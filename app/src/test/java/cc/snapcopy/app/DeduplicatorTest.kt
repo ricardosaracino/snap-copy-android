@@ -121,6 +121,21 @@ class DeduplicatorTest {
     }
 
     @Test
+    fun partialReadDoesNotChangeTheFingerprintOfTheNextFile() = runBlocking {
+        val bytes = ByteArray(65_537) { it.toByte() }
+        storage.add("truncated", 1, bytes)
+        storage.contents["truncated"] = bytes.copyOf(65_536)
+        storage.add("older", 2, bytes)
+        storage.add("newer", 3, bytes)
+
+        val plan = cleanup.scan(folder, DeleteOrder.OLDEST_FIRST) { _, _ -> }
+        assertEquals(1, plan.skipped)
+        assertEquals("newer", plan.duplicates.single().keep.uri)
+        assertEquals(1, cleanup.delete(plan) { _, _ -> })
+        assertEquals(listOf("older"), storage.removed)
+    }
+
+    @Test
     fun skipsUnreadablePartialReadOnlyAndUndatedFiles() = runBlocking {
         storage.add("missing", 1)
         storage.contents.remove("missing")

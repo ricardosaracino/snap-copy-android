@@ -44,18 +44,13 @@ class TransferRequests {
   private var active: Call? = null
 
   // A sequential batch only needs one directory listing, even for repeated filenames.
-  private var directory: Pair<String, MutableSet<String>>? = null
+  private var directory: FolderNames? = null
 
-  internal fun folderNames(tree: String, load: () -> MutableSet<String>): MutableSet<String> {
+  internal fun folderNames(tree: String, load: () -> MutableSet<String>): FolderNames {
 
-    directory?.let {
-
-      if (it.first == tree) {
-        return it.second
-      }
-    }
-
-    return load().also { directory = tree to it }
+    val cached = directory
+    if (cached?.tree == tree) return cached
+    return FolderNames(tree, load()).also { directory = it }
   }
 
   internal fun invalidateFolderNames() {
@@ -187,9 +182,9 @@ abstract class TransferApi(
     }
   }
 
-  private fun JSONObject.timestamp(field: String): Instant? {
+  private fun JSONObject.expiry(): Instant? {
 
-    val value = opt(field) as? String ?: return null
+    val value = opt("expiresAt") as? String ?: return null
 
     return try {
 
@@ -220,7 +215,7 @@ abstract class TransferApi(
               throw InvalidTransferException()
             }
 
-            entry(id, slug, file, file.timestamp("expiresAt"))
+            entry(id, slug, file, file.expiry())
           }
 
         } catch (error: JSONException) {
