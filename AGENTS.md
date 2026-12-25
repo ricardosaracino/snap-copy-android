@@ -22,6 +22,15 @@ Run the applicable checks below before handing back changes. Work from the repos
   in the final response what changed and that it needs manual review. If you cannot update it,
   report what still needs to change and why.
 
+## UI consistency
+
+- Reuse `SnapCopyTheme`, `MaterialTheme` color roles and existing typography styles. Do not invent
+  font sizes or copy colors from mockups. Check the default palette and system light and dark modes.
+- Use `SnapCopyDialog` for dialogs, `DialogOption` for choices and `ProgressDialog` for ongoing work.
+  Keep titles, body text, spacing, actions and input behavior consistent across screens.
+- Reuse established controls for the same kind of input. Show selected options with the shared
+  tint and outline, preserve accessibility semantics and keep destructive actions explicit.
+
 ## Format changed files
 
 Read the applicable `.editorconfig` and `.gitattributes` rules first. Exclude generated files, build output, and signed downloads under `releases/latest/download/`.

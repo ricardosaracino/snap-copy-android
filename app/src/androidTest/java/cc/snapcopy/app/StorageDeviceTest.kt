@@ -20,6 +20,7 @@ import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import cc.snapcopy.app.data.AndroidStorage
+import cc.snapcopy.app.data.DeleteOrder
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.TransferRequests
 import cc.snapcopy.app.data.folderDisplayName
@@ -229,6 +230,15 @@ class StorageDeviceTest {
                     }
                 }
                 assertEquals(mapOf("é.txt" to 0, "é (1).txt" to 1, "é (2).txt" to 2), saved)
+                // A new scan should include files copied outside the app into this granted folder.
+                val cleanup = storage.deduplicator
+                assertEquals(0, cleanup.scan(dest, DeleteOrder.NEWEST_FIRST) { _, _ -> }.count)
+                shell("cp $path/é.txt $path/manual.txt")
+                assertTrue(shell("ls $path").lines().contains("manual.txt"))
+                val plan = cleanup.scan(dest, DeleteOrder.NEWEST_FIRST) { _, _ -> }
+                assertEquals(1, plan.count)
+                assertEquals(1, cleanup.delete(plan) { _, _ -> })
+                assertEquals(0, cleanup.scan(dest, DeleteOrder.NEWEST_FIRST) { _, _ -> }.count)
                 resolver.releasePersistableUriPermission(
                     uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -247,8 +257,9 @@ class StorageDeviceTest {
             } catch (_: SecurityException) {
                 // The device can revoke the grant before the test finishes.
             }
-            shell("rm -f '$path/é.txt' '$path/é (1).txt' '$path/é (2).txt'")
-            shell("rmdir '$path'")
+            // UiAutomation passes quotes literally. Let find handle the names with spaces.
+            shell("find $path -maxdepth 1 -type f -name *.txt -delete")
+            shell("rmdir $path")
             context.deleteSharedPreferences("$testId-destination")
         }
     }

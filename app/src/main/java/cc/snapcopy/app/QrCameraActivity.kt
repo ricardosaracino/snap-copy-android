@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +41,7 @@ import androidx.core.net.toUri
 import cc.snapcopy.app.data.transferLink
 import cc.snapcopy.app.ui.QrCameraPreview
 import cc.snapcopy.app.ui.SnapCopyTheme
+import cc.snapcopy.app.ui.useSystemColors
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -71,7 +73,7 @@ class QrCameraActivity : ComponentActivity() {
 
     setContent {
 
-      SnapCopyTheme {
+      SnapCopyTheme(useSystemColors) {
 
         var invalidCode by rememberSaveable { mutableStateOf(false) }
         var cameraError by remember { mutableStateOf(false) }
@@ -133,76 +135,51 @@ class QrCameraActivity : ComponentActivity() {
               }
             }
 
-            when {
-              !cameraAllowed -> {
-                val settings = permissionRequested && !showRationale
-
+            if (!cameraAllowed || cameraError) {
+              val settings = permissionRequested && !showRationale
+              Surface(
+                modifier = Modifier.align(Alignment.Center),
+                shape = MaterialTheme.shapes.large,
+              ) {
                 Column(
-                  Modifier.align(Alignment.Center),
+                  Modifier.padding(24.dp),
                   horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-
                   Text(
-                    "Allow camera access to scan Snap Copy QR codes.",
-                    color = Color.White,
+                    if (!cameraAllowed) {
+                      "Allow camera access to scan Snap Copy QR codes."
+                    } else {
+                      "Couldn’t start the camera. Close any other app using it and try again."
+                    },
                     textAlign = TextAlign.Center,
                   )
-
-                  TextButton(
-                    onClick = {
-
-                      if (settings) {
-                        openCameraSettings()
-                      } else {
-                        requestCamera()
-                      }
-                    },
-                  ) {
-
-                    Text(
-                      if (settings) {
-                        "Open settings"
-                      } else {
-                        "Allow camera"
-                      },
-                    )
+                  when {
+                    cameraAllowed -> TextButton(onClick = { cameraError = false }) {
+                      Text("Try again")
+                    }
+                    settings -> TextButton(onClick = ::openCameraSettings) { Text("Open settings") }
+                    else -> TextButton(onClick = ::requestCamera) { Text("Allow camera") }
                   }
                 }
               }
+            } else {
+              Surface(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = .78f),
+              ) {
 
-              cameraError ->
-                Column(
-                  Modifier.align(Alignment.Center),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-
-                  Text(
-                    "Couldn’t start the camera. Close any other app using it and try again.",
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                  )
-
-                  TextButton(onClick = { cameraError = false }) { Text("Try again") }
-                }
-
-              else ->
-                Surface(
-                  modifier = Modifier.align(Alignment.BottomCenter),
-                  shape = CircleShape,
-                  color = Color.Black.copy(alpha = .78f),
-                ) {
-
-                  Text(
-                    if (invalidCode) {
-                      "That isn’t a Snap Copy QR code"
-                    } else {
-                      "Point at a Snap Copy QR code"
-                    },
-                    Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                  )
-                }
+                Text(
+                  if (invalidCode) {
+                    "That isn’t a Snap Copy QR code"
+                  } else {
+                    "Point at a Snap Copy QR code"
+                  },
+                  Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                  color = Color.White,
+                  textAlign = TextAlign.Center,
+                )
+              }
             }
           }
         }

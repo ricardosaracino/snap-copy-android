@@ -13,15 +13,19 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.luminance
 import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -35,7 +39,9 @@ import cc.snapcopy.app.ui.DeduplicateDialog
 import cc.snapcopy.app.ui.SaveLocationDialog
 import cc.snapcopy.app.ui.SnapCopyScreen
 import cc.snapcopy.app.ui.SnapCopyTheme
+import cc.snapcopy.app.ui.ThemeDialog
 import cc.snapcopy.app.ui.TransferKeyDialog
+import cc.snapcopy.app.ui.useSystemColors
 
 class MainActivity : ComponentActivity() {
 
@@ -80,7 +86,16 @@ class MainActivity : ComponentActivity() {
 
     setContent {
 
-      SnapCopyTheme {
+      var systemColors by remember { mutableStateOf(useSystemColors) }
+
+      SnapCopyTheme(systemColors) {
+
+        // The status bar always sits on the dark cover, even with a light gallery.
+        val lightBackground = MaterialTheme.colorScheme.background.luminance() > .5f
+        LaunchedEffect(lightBackground) {
+          WindowCompat.getInsetsController(window, window.decorView)
+            .isAppearanceLightNavigationBars = lightBackground
+        }
 
         // Read the current value immediately instead of replaying the pre-stop gallery.
         val state by key(starts) { model.state.collectAsStateWithLifecycle() }
@@ -104,6 +119,7 @@ class MainActivity : ComponentActivity() {
             }
           }
 
+        var showColors by rememberSaveable(state.id, state.secure) { mutableStateOf(false) }
         var showFolders by rememberSaveable(state.id, state.secure) { mutableStateOf(false) }
 
         val picker =
@@ -150,6 +166,7 @@ class MainActivity : ComponentActivity() {
             }
           },
           onDeduplicate = model::deduplicate,
+          onColors = { showColors = true },
           onRelock = model::relock,
           onScan = {
 
@@ -177,6 +194,18 @@ class MainActivity : ComponentActivity() {
             onScan = model::scanDuplicates,
             onDelete = model::deleteDuplicates,
             onCancel = model::cancelCleanup,
+          )
+        }
+
+        if (showColors && state.keyPrompt == null) {
+          ThemeDialog(
+            systemColors = systemColors,
+            onSelect = {
+              useSystemColors = it
+              systemColors = it
+              showColors = false
+            },
+            onDismiss = { showColors = false },
           )
         }
 

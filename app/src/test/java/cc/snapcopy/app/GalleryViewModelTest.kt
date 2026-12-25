@@ -232,9 +232,52 @@ class GalleryViewModelTest {
         model.deleteDuplicates()
         dispatcher.scheduler.advanceUntilIdle()
         assertEquals(listOf("first"), savedFiles.removed)
+        assertEquals(Cleanup.Result("Cleanup complete", 1), model.state.value.cleanup)
+        model.onForeground()
+        assertEquals("one", model.state.value.id)
+        assertTrue(model.state.value.locked)
+        model.cancelCleanup()
         assertEquals("deferred", model.state.value.id)
         assertFalse(model.state.value.locked)
         assertTrue(attempts.isEmpty())
+    }
+
+    @Test
+    fun rescanningFindsNewCopiesAndResultsCountOnlySuccessfulDeletions() {
+        savedFiles.add("original", 1)
+        model.deduplicate()
+        model.scanDuplicates(DeleteOrder.NEWEST_FIRST)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(Cleanup.Result("No duplicates found", 0), model.state.value.cleanup)
+        model.cancelCleanup()
+
+        savedFiles.add("manual", 2)
+        savedFiles.add("changed", 3)
+        model.deduplicate()
+        model.scanDuplicates(DeleteOrder.NEWEST_FIRST)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(2, (model.state.value.cleanup as Cleanup.Review).plan.count)
+        savedFiles.reject = "changed"
+        model.deleteDuplicates()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("manual"), savedFiles.removed)
+        assertEquals(Cleanup.Result("Cleanup complete", 1, skipped = 1), model.state.value.cleanup)
+        model.cancelCleanup()
+        assertFalse(model.state.value.locked)
+    }
+
+    @Test
+    fun cancellingDeletionStillReportsTheCount() {
+        savedFiles.add("a", 1)
+        savedFiles.add("b", 2)
+        model.deduplicate()
+        model.scanDuplicates(DeleteOrder.NEWEST_FIRST)
+        dispatcher.scheduler.advanceUntilIdle()
+        model.deleteDuplicates()
+        model.cancelCleanup()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(Cleanup.Result("Cleanup cancelled", 0), model.state.value.cleanup)
+        assertTrue(savedFiles.removed.isEmpty())
     }
 
     @Test

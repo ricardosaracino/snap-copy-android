@@ -5,11 +5,13 @@
 ### Added
 
 - Open a Secure Share link or scan its QR code. Enter the encryption key and tap **Continue** to preview or download files. Your key stays on this device. Tap **Lock** to close the secure gallery.
-- Add **Deduplicate** before **Scan** to find identical files in the current save folder. Its icon shows a photo in front of a dashed frame. Choose whether to delete the oldest or newest copies, review the count and size, and cancel at any time. Built-in Downloads locations check only Snap Copy’s own files.
+- Add **Deduplicate** before **Scan** to find identical files in the current save folder. Its icon shows a photo in front of a dashed frame. Choose **Keep newest** or **Keep oldest**, review the count and size, and confirm deletion. Show how many files were deleted or skipped, including when no duplicates were found. Explain how to include manual copies by choosing a subfolder. Built-in Downloads locations check only Snap Copy’s own files.
+- Add **App colors** to switch between the default Snap Copy palette and system light or dark mode with dynamic colors on Android 12 and newer. Remember the selection across launches.
 - Explain what Standard Share and Secure Share send to the service in the [Android privacy policy](PRIVACY.MD). Cover transfer keys, Recent apps, screenshot protection, scanner diagnostics, decrypted downloads, folder permissions and duplicate cleanup.
 
 ### Improved
 
+- Share dialog typography, spacing, actions and progress indicators. Highlight selected options with a tinted background and outline. Keep folder paths neutral and show duplicate choices side by side.
 - Use Open Sans throughout the app. Bundle the variable font and its license so the font works offline.
 - Update the adaptive launcher icon and app accent to `#ED6AFF` and use the shared Snap Copy wordmark on the in-app cover.
 - Refresh the Google Play icon, feature graphic and phone screenshots. Add GitHub social previews, alternative icon backgrounds and editable SVGs. Show file selection, download results, Secure Share and duplicate cleanup in the README.
@@ -18,6 +20,7 @@
 
 ### Fixed
 
+- Keep cleanup results visible until dismissed, even when a transfer link arrives during deletion. Report the actual deletion count after cancellation.
 - Keep selections and download results for unchanged secure files when response times vary. Allow retry if the secure session cannot start.
 - Read folder names, write permissions and existing filenames by column name when a document provider returns extra or reordered columns. Stop saving or cleaning up if the provider omits required information.
 

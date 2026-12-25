@@ -35,6 +35,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.pullToRefresh
@@ -254,7 +255,7 @@ internal fun TransferGallery(
               Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 28.dp, vertical = 40.dp),
-              color = Muted,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
               textAlign = TextAlign.Center,
             )
           }
@@ -302,9 +303,12 @@ internal fun TransferGallery(
           "Files refreshed",
           modifier = Modifier
             .semantics { liveRegion = LiveRegionMode.Polite }
-            .background(Charcoal.copy(alpha = .94f), CircleShape)
+            .background(
+              MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .94f),
+              CircleShape,
+            )
             .padding(horizontal = 24.dp, vertical = 6.dp),
-          color = Color.White,
+          color = MaterialTheme.colorScheme.onSurface,
           fontSize = 14.sp,
           fontWeight = FontWeight.Medium,
         )
@@ -554,7 +558,7 @@ private fun FileTile(
   Box(
     modifier
       .fillMaxWidth()
-      .background(Charcoal)
+      .background(MaterialTheme.colorScheme.surfaceContainerHigh)
       .then(action)
       .semantics(mergeDescendants = true) {
 
@@ -576,7 +580,7 @@ private fun FileTile(
         Modifier
           .align(Alignment.Center)
           .size(48.dp),
-        tint = Muted,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
 
@@ -620,7 +624,7 @@ private fun Marker(
   if (result == null) {
     val decoration =
       if (selected) {
-        Modifier.background(Fuchsia, CircleShape)
+        Modifier.background(MaterialTheme.colorScheme.primary, CircleShape)
       } else {
         Modifier
           .background(Color.Black.copy(alpha = .35f), CircleShape)
@@ -635,18 +639,24 @@ private fun Marker(
     ) {
 
       if (selected) {
-        Icon(painterResource(R.drawable.ic_check), null, Modifier.size(16.dp), tint = Color.Black)
+        Icon(
+          painterResource(R.drawable.ic_check),
+          null,
+          Modifier.size(16.dp),
+          tint = MaterialTheme.colorScheme.onPrimary,
+        )
       }
     }
   } else {
     val failed = result is SaveResult.Failed
 
-    val color = if (failed) Amber else Color.White
+    val colors = MaterialTheme.colorScheme
+    val color = if (failed) colors.tertiary else colors.onSurface
 
     Row(
       modifier
         .clip(CircleShape)
-        .background(Charcoal.copy(alpha = .90f))
+        .background(colors.surfaceContainerHigh.copy(alpha = .90f))
         .border(1.dp, color.copy(alpha = .22f), CircleShape)
         .padding(horizontal = 8.dp, vertical = 3.dp),
       horizontalArrangement = Arrangement.spacedBy(4.dp),

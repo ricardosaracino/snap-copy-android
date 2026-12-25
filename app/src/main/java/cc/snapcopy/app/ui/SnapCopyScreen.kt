@@ -9,13 +9,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -24,12 +22,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -37,8 +33,6 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,18 +45,11 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import cc.snapcopy.app.BatchProgress
 import cc.snapcopy.app.GalleryState
 import cc.snapcopy.app.R
@@ -70,45 +57,6 @@ import cc.snapcopy.app.SaveResult
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
-
-internal val Fuchsia = Color(0xFFED6AFF)
-
-internal val Charcoal = Color(0xFF18181B)
-
-internal val Amber = Color(0xFFFBBF24)
-
-internal val Muted = Color(0xFFCCCCD1)
-
-private fun openSans(weight: FontWeight) =
-  Font(
-    R.font.open_sans,
-    weight = weight,
-    variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)),
-  )
-
-internal val OpenSans = FontFamily(
-  openSans(FontWeight.Normal),
-  openSans(FontWeight.Medium),
-  openSans(FontWeight.SemiBold),
-  openSans(FontWeight.Bold),
-)
-
-private val SnapCopyTypography = Typography(fontFamily = OpenSans)
-
-private val SnapCopyColors = darkColorScheme(
-  primary = Fuchsia,
-  onPrimary = Color.Black,
-  surface = Charcoal,
-  onSurface = Color.White,
-  background = Color.Black,
-  onBackground = Color.White,
-)
-
-@Composable
-fun SnapCopyTheme(content: @Composable () -> Unit) {
-
-  MaterialTheme(typography = SnapCopyTypography, colorScheme = SnapCopyColors, content = content)
-}
 
 @Composable
 fun SnapCopyScreen(
@@ -123,6 +71,7 @@ fun SnapCopyScreen(
   onFailure: (String) -> Unit,
   scanBusy: Boolean = false,
   onDeduplicate: () -> Unit = {},
+  onColors: () -> Unit = {},
   onRelock: () -> Unit = {},
   onDismissNotice: () -> Unit,
 ) {
@@ -178,7 +127,7 @@ fun SnapCopyScreen(
   Box(
     Modifier
       .fillMaxSize()
-      .background(Color.Black),
+      .background(MaterialTheme.colorScheme.background),
   ) {
 
     // Restore the scroll position when the splash gives way to the same transfer.
@@ -216,7 +165,7 @@ fun SnapCopyScreen(
       TransferStatus(loading = state.loading, error = state.listError, onRetry = onRetryList)
     }
 
-    if (state.secure && state.keyPrompt == null) {
+    if (state.keyPrompt == null) {
       Surface(
         modifier = Modifier
           .align(Alignment.TopEnd)
@@ -224,11 +173,18 @@ fun SnapCopyScreen(
             WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End),
           )
           .padding(end = 12.dp, top = 4.dp),
-        color = Charcoal.copy(alpha = .94f),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .94f),
+        contentColor = MaterialTheme.colorScheme.primary,
         shape = CircleShape,
       ) {
-        TextButton(onClick = onRelock, enabled = !state.locked && !scanBusy) {
-          Text("Lock")
+        val enabled = !state.locked && !scanBusy
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          IconButton(onClick = onColors, enabled = enabled) {
+            Icon(painterResource(R.drawable.ic_palette), contentDescription = "App colors")
+          }
+          if (state.secure) {
+            TextButton(onClick = onRelock, enabled = enabled) { Text("Lock") }
+          }
         }
       }
     }
@@ -241,7 +197,7 @@ fun SnapCopyScreen(
             WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
           )
           .padding(end = 12.dp, bottom = 8.dp),
-      color = Charcoal.copy(alpha = .94f),
+      color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .94f),
       shape = CircleShape,
     ) {
 
@@ -287,16 +243,10 @@ fun SnapCopyScreen(
         .padding(bottom = 68.dp),
     )
 
-    state.progress?.let { ProgressDialog(it, onCancel) }
+    state.progress?.let { DownloadProgress(it, onCancel) }
 
-    state.notice?.let {
-
-      AlertDialog(
-        onDismissRequest = onDismissNotice,
-        title = { Text("Snap Copy") },
-        text = { Text(it) },
-        confirmButton = { TextButton(onClick = onDismissNotice) { Text("Close") } },
-      )
+    state.notice?.let { message ->
+      SnapCopyDialog("Snap Copy", "Close", onDismissNotice) { Text(message) }
     }
   }
 }
@@ -338,7 +288,7 @@ private fun TransferStatus(loading: Boolean, error: String?, onRetry: () -> Unit
       ) {
 
         if (loading) {
-          CircularProgressIndicator(Modifier.size(24.dp), color = Fuchsia)
+          CircularProgressIndicator(Modifier.size(24.dp))
         } else {
           Column(
             modifier = Modifier
@@ -350,7 +300,7 @@ private fun TransferStatus(loading: Boolean, error: String?, onRetry: () -> Unit
 
             Text(
               error ?: "Scan a Snap Copy QR code to open a transfer.",
-              color = Muted,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
               textAlign = TextAlign.Center,
             )
 
@@ -390,99 +340,29 @@ internal fun saveSummary(saved: Int, failed: Int, ignored: Int): String {
 }
 
 @Composable
-private fun ProgressDialog(progress: BatchProgress, cancel: () -> Unit) {
+private fun DownloadProgress(progress: BatchProgress, cancel: () -> Unit) {
 
-  Dialog(
-    onDismissRequest = {},
-    properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
-  ) {
-
+  ProgressDialog("Downloading files", progress.cancelling, cancel) {
     KeepDownloadScreenAwake()
 
-    Surface(shape = RoundedCornerShape(18.dp), color = Charcoal) {
-
-      Column(
-        Modifier
-          .fillMaxWidth()
-          .padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 8.dp),
-      ) {
-
-        Column(
-          Modifier
-            .weight(1f, fill = false)
-            .verticalScroll(rememberScrollState()),
-        ) {
-
-          Text(
-            "Downloading files",
-            color = Color.White,
-            fontSize = 21.sp,
-            fontWeight = FontWeight.SemiBold,
-          )
-
-          Spacer(Modifier.height(10.dp))
-
-          Row(verticalAlignment = Alignment.CenterVertically) {
-
-            Text(
-              saveSummary(progress.saved, progress.failed, progress.ignored),
-              modifier = Modifier.weight(1f),
-              color = Muted,
-              fontSize = 14.sp,
-              fontWeight = FontWeight.Normal,
-            )
-
-            progress.fraction?.let {
-
-              Text(
-                "${(it * 100).roundToInt()}%",
-                Modifier.padding(start = 6.dp),
-                color = Fuchsia,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-              )
-            }
-          }
-
-          Spacer(Modifier.height(12.dp))
-
-          val bar = Modifier
-            .fillMaxWidth()
-            .height(6.dp)
-
-          if (progress.fraction == null) {
-            LinearProgressIndicator(modifier = bar, color = Fuchsia)
-          } else {
-            LinearProgressIndicator(
-              progress = { progress.fraction },
-              modifier = bar,
-              color = Fuchsia,
-              trackColor = Color.DarkGray,
-              gapSize = 0.dp,
-            ) {}
-          }
-
-          Spacer(Modifier.height(12.dp))
-
-          Text(
-            "Downloading keeps your phone awake while this app is open. " +
-              "The screen dims after 30 seconds of inactivity. Touch to brighten.",
-            color = Muted,
-            style = MaterialTheme.typography.bodySmall,
-          )
-
-          Spacer(Modifier.height(4.dp))
-        }
-
-        TextButton(
-          onClick = cancel,
-          enabled = !progress.cancelling,
-          modifier = Modifier.align(Alignment.End),
-        ) {
-
-          Text(if (progress.cancelling) "Cancelling…" else "Cancel")
-        }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Text(
+        saveSummary(progress.saved, progress.failed, progress.ignored),
+        modifier = Modifier.weight(1f),
+      )
+      progress.fraction?.let {
+        Text(
+          "${(it * 100).roundToInt()}%",
+          Modifier.padding(start = 6.dp),
+          color = MaterialTheme.colorScheme.primary,
+          style = MaterialTheme.typography.titleSmall,
+        )
       }
     }
+    DialogProgress(progress.fraction)
+    Text(
+      "Downloading keeps your phone awake while this app is open. " +
+        "The screen dims after 30 seconds of inactivity. Touch to brighten.",
+    )
   }
 }

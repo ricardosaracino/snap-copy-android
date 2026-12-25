@@ -43,7 +43,7 @@ flowchart TD
 
 1. Open the transfer link on your phone, or tap **Scan** in Snap Copy and allow camera access to scan the QR code.
 2. For Secure Share, enter the key the sender gave you separately and tap **Continue**. All files start selected. Tap a tile to exclude it or select it again.
-3. Tap **Folder** to check or change the save location, then tap **Download**. A **Saved** badge marks each completed file. The **ignored** count shows how many files you left unselected. Snap Copy remembers your choice and marks the active folder with a checkmark.
+3. Tap **Folder** to check or change the save location, then tap **Download**. A **Saved** badge marks each completed file. The **ignored** count shows how many files you left unselected. Snap Copy remembers your choice and highlights the active folder.
 
 Tap **Lock** to close a secure gallery and require the key again. If the app process restarts, re-enter the key. Saved files are ordinary decrypted copies and remain available after you lock the transfer.
 
@@ -55,6 +55,8 @@ Tap **Lock** to close a secure gallery and require the key again. If the app pro
 
 **Scan**, **Folder** and **Deduplicate** are available before you open a transfer. **Download** appears only when a transfer contains files. Closing the scanner leaves your current transfer unchanged.
 
+Tap the palette icon in the top right to open **App colors**. **Snap Copy** uses fuchsia on charcoal. **System** follows light or dark mode and uses your device’s colors on Android 12 and newer. Snap Copy remembers your choice.
+
 | Android version      | Default save location                     | Change the location                                                                                                                                                                                          |
 |----------------------|-------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | Android 10 and newer | `Download/Snap Copy/`                     | Choose **Downloads** for `Download/` or **Browse folders** for another directory. Once you switch, the **Snap Copy** shortcut disappears. To return, use **Browse folders** to select `Download/Snap Copy/`. |
@@ -62,9 +64,9 @@ Tap **Lock** to close a secure gallery and require the key again. If the app pro
 
 If the folder provider leaves out information needed to save files safely, choose another folder and retry.
 
-Tap **Deduplicate** to find identical files in the save folder, even if their names differ. **Delete oldest first** keeps the newest copy. **Delete newest first** keeps the oldest. Snap Copy uses the last modified date, then the filename and file identifier to break ties. Tap **Continue** to scan. Review the count and total size before tapping **Delete**. Cancelling stops further deletions. Snap Copy can’t restore files it has already deleted.
+Tap **Deduplicate** to find identical files in the save folder, even if their names differ. Choose **Keep newest** or **Keep oldest**. Snap Copy uses the last modified date, then the filename and file identifier to break ties. Tap **Continue** to scan. Review the count and total size before tapping **Delete**. The results show how many files were deleted or skipped. Cancelling stops further deletions. Snap Copy can’t restore files it has already deleted.
 
-The built-in Downloads locations check only files saved by Snap Copy. In a folder you pick, cleanup can include files saved by other apps. Subfolders and files without size or modification details are skipped. Snap Copy rechecks each pair before deletion.
+Each scan reads the folder again. The built-in Downloads locations check only files saved by Snap Copy. To include copies made by other apps, put the files together in a subfolder and select it with **Folder → Browse folders**. Subfolders and files without size or modification details are skipped. Snap Copy rechecks each pair before deletion.
 
 The bundled QR scanner works offline and accepts only Snap Copy transfer links. Loading a transfer and downloading files require a connection. If loading fails, reconnect and tap **Retry** or scan the same code again.
 

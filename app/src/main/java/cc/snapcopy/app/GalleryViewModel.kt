@@ -48,6 +48,13 @@ sealed interface Cleanup {
 
   data class Review(val plan: DuplicatePlan) : Cleanup
 
+  data class Result(
+    val title: String,
+    val deleted: Int,
+    val skipped: Int = 0,
+    val detail: String? = null,
+  ) : Cleanup
+
   data class Working(
     val deleting: Boolean,
     val checked: Int = 0,
@@ -539,8 +546,13 @@ class GalleryViewModel(
       }
 
       if (plan.count == 0) {
-        val skipped = if (plan.skipped > 0) " Skipped ${plan.skipped}." else ""
-        finished("No duplicates found.$skipped")
+        val detail = if (choice.destination is Destination.Folder) {
+          null
+        } else {
+          "Only files saved by Snap Copy were checked. To include copies made by other apps, " +
+            "use Folder → Browse folders and choose a subfolder containing the files."
+        }
+        showResult(Cleanup.Result("No duplicates found", 0, plan.skipped, detail))
       } else {
         mutable.update { it.copy(cleanup = Cleanup.Review(plan)) }
       }
@@ -562,10 +574,15 @@ class GalleryViewModel(
         updateCleanup { it.copy(checked = checked, deleted = removed) }
       }
 
-      val skipped = plan.count - deleted
-      val summary = if (deleted == 1) "Deleted 1 duplicate." else "Deleted $deleted duplicates."
-      finished(if (skipped > 0) "$summary Skipped $skipped." else summary)
+      val skipped = plan.skipped + plan.count - deleted
+      showResult(Cleanup.Result("Cleanup complete", deleted, skipped))
     }
+  }
+
+  // Keep deferred links and refreshes waiting until the user closes the result.
+  private fun showResult(result: Cleanup.Result) {
+
+    mutable.update { it.copy(cleanup = result) }
   }
 
   private fun runCleanup(initial: Cleanup.Working, action: suspend () -> Unit) {
@@ -576,14 +593,20 @@ class GalleryViewModel(
       try {
         action()
       } catch (cancelled: CancellationException) {
-        val deleted = (mutable.value.cleanup as? Cleanup.Working)?.deleted ?: 0
-        finished(if (deleted > 0) "Cancelled. Files already deleted: $deleted." else null)
+        if (initial.deleting) {
+          showResult(Cleanup.Result("Cleanup cancelled", deletedSoFar()))
+        } else {
+          finished()
+        }
         throw cancelled
       } catch (_: Exception) {
-        finished("Couldn’t check the save folder. Check folder access and try again.")
+        val message = "Couldn’t check the save folder. Check folder access and try again."
+        showResult(Cleanup.Result("Cleanup stopped", deletedSoFar(), detail = message))
       }
     }
   }
+
+  private fun deletedSoFar(): Int = (mutable.value.cleanup as? Cleanup.Working)?.deleted ?: 0
 
   private fun updateCleanup(update: (Cleanup.Working) -> Cleanup.Working) {
 
@@ -601,7 +624,7 @@ class GalleryViewModel(
         cleanupJob?.cancel()
       }
 
-      is Cleanup.Choose, is Cleanup.Review -> finished()
+      is Cleanup.Choose, is Cleanup.Review, is Cleanup.Result -> finished()
       null -> Unit
     }
   }

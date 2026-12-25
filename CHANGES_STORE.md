@@ -3,13 +3,13 @@
 ## Unreleased
 
 <en-US>
-- Open a secure link or scan its QR code. Your key stays on this device. Locking the gallery leaves downloads readable.
+- Open secure links or QR codes. Your key stays on this device. Locking the gallery leaves downloads readable.
 - Refreshing keeps selections and reuses unchanged previews.
 - Keep downloads working after a service update.
-- Tap Deduplicate to review copies and keep the oldest or newest.
-- New logo, brighter pink accents and Open Sans across the app.
-- The splash screen no longer shows file counts.
-- Fix saving to folders that return extra file details.
+- Keep the newest or oldest copy and see how many files were deleted.
+- Choose system colors or Snap Copy’s pink accents. New logo, Open Sans and consistent dialogs.
+- Hide file counts on the splash screen.
+- Fix saving to folders that return extra details.
 </en-US>
 
 ## [1.0.9] - Draft
