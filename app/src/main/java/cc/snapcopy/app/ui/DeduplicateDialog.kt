@@ -1,24 +1,13 @@
 package cc.snapcopy.app.ui
 
 import android.text.format.Formatter
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import cc.snapcopy.app.Cleanup
+import cc.snapcopy.app.R
+import cc.snapcopy.app.data.CleanupAccess
 import cc.snapcopy.app.data.DeleteOrder
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.DuplicatePlan
@@ -29,9 +18,11 @@ internal fun DeduplicateDialog(
   onScan: (DeleteOrder) -> Unit,
   onDelete: () -> Unit,
   onCancel: () -> Unit,
+  onAccess: (Cleanup.Access) -> Unit,
 ) {
 
   when (cleanup) {
+    is Cleanup.Access -> RequestAccess(cleanup, { onAccess(cleanup) }, onCancel)
     is Cleanup.Choose -> ChooseOrder(cleanup.destination, onScan, onCancel)
     is Cleanup.Review -> ConfirmDeletion(cleanup.plan, onDelete, onCancel)
     is Cleanup.Working -> CleanupProgress(cleanup, onCancel)
@@ -46,42 +37,58 @@ internal fun DeduplicateDialog(
 }
 
 @Composable
+private fun RequestAccess(request: Cleanup.Access, onContinue: () -> Unit, onCancel: () -> Unit) {
+
+  val allFiles = request.required == CleanupAccess.ALL_FILES
+  SnapCopyDialog(
+    title = if (allFiles) "Check all files in Downloads?" else "Allow folder access?",
+    action = if (allFiles) "Open settings" else "Continue",
+    onAction = onContinue,
+    onCancel = onCancel,
+  ) {
+    if (allFiles) {
+      Text(
+        "All files access lets Snap Copy read and change files across shared storage. " +
+          "Deduplicate checks only files directly in Downloads.",
+      )
+      Text("Allow Snap Copy to manage all files in Android settings, then return here.")
+    } else {
+      Text(saveLocationLabel(request.destination))
+      Text("Select this folder in Android and allow access to include files saved by other apps.")
+    }
+    Text("You’ll review duplicates before deleting anything.")
+  }
+}
+
+@Composable
 private fun ChooseOrder(
   destination: Destination,
   onScan: (DeleteOrder) -> Unit,
   onCancel: () -> Unit,
 ) {
 
-  var choice by rememberSaveable(destination) { mutableStateOf<DeleteOrder?>(null) }
-
-  SnapCopyDialog(
+  ChoiceDialog(
     title = "Deduplicate files",
-    action = "Continue",
-    onAction = { choice?.let(onScan) },
+    onContinue = onScan,
     onCancel = onCancel,
-    enabled = choice != null,
-  ) {
+  ) { choice, select ->
     Text(saveLocationLabel(destination))
-    val scope = if (destination is Destination.Folder) {
-      "All accessible files in this folder will be checked, including files saved by other apps."
-    } else {
-      "Only files saved by Snap Copy will be checked."
-    }
     Text(
-      "$scope Subfolders are skipped. Files are compared by content and sorted by last modified.",
+      "Check all files in this folder, including files saved by other apps. " +
+        "Subfolders are skipped. Files are compared by content and sorted by last modified.",
     )
-    Row(
-      Modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup(),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      for (order in DeleteOrder.entries) {
-        DialogOption(
-          label = if (order == DeleteOrder.OLDEST_FIRST) "Keep newest" else "Keep oldest",
-          active = choice == order,
-          modifier = Modifier.weight(1f).fillMaxHeight(),
-        ) { choice = order }
-      }
-    }
+    DialogOption(
+      label = "Keep newest",
+      active = choice == DeleteOrder.OLDEST_FIRST,
+      description = "Review older copies for deletion",
+      icon = R.drawable.ic_deduplicate,
+    ) { select(DeleteOrder.OLDEST_FIRST) }
+    DialogOption(
+      label = "Keep oldest",
+      active = choice == DeleteOrder.NEWEST_FIRST,
+      description = "Review newer copies for deletion",
+      icon = R.drawable.ic_deduplicate,
+    ) { select(DeleteOrder.NEWEST_FIRST) }
   }
 }
 
@@ -90,22 +97,19 @@ private fun ConfirmDeletion(plan: DuplicatePlan, onDelete: () -> Unit, onCancel:
 
   val size = Formatter.formatFileSize(LocalContext.current, plan.bytes)
   val count = if (plan.count == 1) "1 duplicate" else "${plan.count} duplicates"
-  val keep = if (plan.order == DeleteOrder.OLDEST_FIRST) "newest" else "oldest"
 
   SnapCopyDialog(
     title = "Delete duplicate files?",
     action = "Delete",
     onAction = onDelete,
     onCancel = onCancel,
-    destructive = true,
   ) {
     Text(saveLocationLabel(plan.destination))
     Text("$count · $size", style = MaterialTheme.typography.titleSmall)
-    Text("Keep the $keep copy of each file.")
     if (plan.skipped > 0) {
       Text("Files skipped during the scan: ${plan.skipped}.")
     }
-    Text("Snap Copy can’t undo deletions.", color = MaterialTheme.colorScheme.error)
+    Text("This action can’t be undone.")
   }
 }
 

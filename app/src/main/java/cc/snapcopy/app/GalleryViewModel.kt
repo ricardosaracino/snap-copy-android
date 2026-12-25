@@ -2,6 +2,7 @@ package cc.snapcopy.app
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cc.snapcopy.app.data.CleanupAccess
 import cc.snapcopy.app.data.DeleteOrder
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.DuplicatePlan
@@ -10,8 +11,10 @@ import cc.snapcopy.app.data.InvalidSecureData
 import cc.snapcopy.app.data.InvalidTransferException
 import cc.snapcopy.app.data.SecureTransfers
 import cc.snapcopy.app.data.TransferFile
+import cc.snapcopy.app.data.TransferKeyMismatch
 import cc.snapcopy.app.data.TransferLink
 import cc.snapcopy.app.data.TransferRequests
+import cc.snapcopy.app.data.TransferUnavailable
 import cc.snapcopy.app.data.Transfers
 import cc.snapcopy.app.data.encodeTransferKey
 import cc.snapcopy.app.data.isExpired
@@ -23,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.time.Duration
 import java.time.Instant
 import kotlin.time.Duration.Companion.milliseconds
@@ -43,6 +47,8 @@ data class BatchProgress(
 )
 
 sealed interface Cleanup {
+
+  data class Access(val destination: Destination, val required: CleanupAccess) : Cleanup
 
   data class Choose(val destination: Destination) : Cleanup
 
@@ -219,10 +225,13 @@ class GalleryViewModel(
         throw cancelled
       } catch (error: Exception) {
         if (listing === requests) {
-          val message = if (error.cause is LinkageError) {
-            "Secure downloads are unavailable on this device."
-          } else {
-            "Couldn’t unlock these files. Check the transfer key and whether the link has expired."
+          val message = when (error) {
+            is TransferUnavailable -> "This link has expired or is no longer available."
+            is TransferKeyMismatch -> "Couldn’t unlock these files. Check the transfer key."
+            is InvalidSecureData -> "Couldn’t verify this secure transfer."
+            is IOException ->
+              "Couldn’t load this transfer. Check your connection and try again."
+            else -> "Secure downloads are unavailable on this device."
           }
           mutable.value = current.copy(keyPrompt = KeyPrompt(error = message))
         }
@@ -384,6 +393,7 @@ class GalleryViewModel(
         if (listing === requests) {
           val reason =
             when (error) {
+              is TransferUnavailable -> "This link has expired or is no longer available."
               is InvalidTransferException -> error.message
               is InvalidSecureData -> "Couldn’t verify this secure transfer."
               else -> "Couldn’t load this transfer. Check your connection and try again."
@@ -532,7 +542,38 @@ class GalleryViewModel(
       return
     }
 
-    mutable.update { it.copy(cleanup = Cleanup.Choose(destination), notice = null) }
+    val access = folders.requiredCleanupAccess(destination)
+    val next =
+      if (access == null) Cleanup.Choose(destination) else Cleanup.Access(destination, access)
+    mutable.update { it.copy(cleanup = next, notice = null) }
+  }
+
+  fun cleanupAccessReturned(uri: String?) {
+
+    val request = mutable.value.cleanup as? Cleanup.Access ?: return
+    // Settings doesn't return a grant result. Check Android's actual permission on return.
+    mutable.update { it.copy(cleanup = null, preparing = true) }
+    prepareFolder {
+      if (request.required == CleanupAccess.FOLDER && uri != null) {
+        folders.grantCleanupFolder(request.destination, uri)
+      }
+      val destination = folders.cleanupDestination
+      if (
+        folders.current != request.destination || destination == null ||
+        folders.requiredCleanupAccess(destination) != null
+      ) {
+        finished("Folder access wasn’t granted. No files were checked.")
+      } else {
+        mutable.update { it.copy(preparing = false, cleanup = Cleanup.Choose(destination)) }
+      }
+    }
+  }
+
+  fun cleanupAccessUnavailable() {
+
+    if (mutable.value.cleanup is Cleanup.Access) {
+      finished("Couldn’t open Android’s access settings. No files were checked.")
+    }
   }
 
   fun scanDuplicates(order: DeleteOrder) {
@@ -546,13 +587,7 @@ class GalleryViewModel(
       }
 
       if (plan.count == 0) {
-        val detail = if (choice.destination is Destination.Folder) {
-          null
-        } else {
-          "Only files saved by Snap Copy were checked. To include copies made by other apps, " +
-            "use Folder → Browse folders and choose a subfolder containing the files."
-        }
-        showResult(Cleanup.Result("No duplicates found", 0, plan.skipped, detail))
+        showResult(Cleanup.Result("No duplicates found", 0, plan.skipped))
       } else {
         mutable.update { it.copy(cleanup = Cleanup.Review(plan)) }
       }
@@ -624,7 +659,7 @@ class GalleryViewModel(
         cleanupJob?.cancel()
       }
 
-      is Cleanup.Choose, is Cleanup.Review, is Cleanup.Result -> finished()
+      is Cleanup.Access, is Cleanup.Choose, is Cleanup.Review, is Cleanup.Result -> finished()
       null -> Unit
     }
   }

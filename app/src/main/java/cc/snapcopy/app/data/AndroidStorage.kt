@@ -22,10 +22,35 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
 
   private val resolver = context.contentResolver
 
-  override val deduplicator = Deduplicator(AndroidDuplicateStorage(resolver, context.packageName))
+  override val deduplicator = Deduplicator(AndroidDuplicateStorage(context))
 
   override val cleanupDestination: Destination?
-    get() = current?.cleanupLocation()
+    get() {
+      val destination = current ?: return null
+      if (destination is Destination.Folder) return destination
+
+      // A folder grant for cleanup must not change how downloads are saved.
+      val grant = resolver.persistedUriPermissions.firstOrNull {
+        it.isReadPermission && it.isWritePermission && destination.matchesFolder(it.uri)
+      }
+      return grant?.let { Destination.Folder(it.uri.toString()) } ?: destination
+    }
+
+  override fun requiredCleanupAccess(destination: Destination): CleanupAccess? = when {
+    destination is Destination.Folder -> null
+    Build.VERSION.SDK_INT < 30 -> CleanupAccess.FOLDER
+    Environment.isExternalStorageManager() -> null
+    else -> CleanupAccess.ALL_FILES
+  }
+
+  override suspend fun grantCleanupFolder(destination: Destination, uri: String) =
+    withContext(Dispatchers.IO) {
+      val tree = uri.toUri()
+      if (current != destination || !destination.matchesFolder(tree)) {
+        throw IOException("Choose the current save folder to check for duplicates.")
+      }
+      resolver.takePersistableUriPermission(tree, grantFlags)
+    }
 
   private val preferences = context.getSharedPreferences("destination", Context.MODE_PRIVATE)
 
@@ -35,22 +60,13 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
   override val current: Destination?
     get() =
       preferences.getString("tree", null)?.let { Destination.Folder(it) }
-        ?: if (Build.VERSION.SDK_INT >= 29) {
-          if (preferences.getBoolean("downloadRoot", false)) {
-            Destination.DownloadRoot
-          } else {
-            Destination.Downloads
-          }
-        } else {
-          null
-        }
+        ?: if (Build.VERSION.SDK_INT >= 29) Destination.Downloads else null
 
   override suspend fun writable(destination: Destination): Boolean =
     withContext(Dispatchers.IO) {
 
       when (destination) {
-        Destination.Downloads,
-        Destination.DownloadRoot -> Build.VERSION.SDK_INT >= 29
+        Destination.Downloads -> Build.VERSION.SDK_INT >= 29
 
         is Destination.Folder ->
           runCatching { writableTree(destination.uri.toUri()) }.getOrDefault(defaultValue = false)
@@ -84,7 +100,7 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
 
       val tree = uri.toUri()
 
-      val previous = (current as? Destination.Folder)?.uri
+      val previous = (cleanupDestination as? Destination.Folder)?.uri
 
       resolver.takePersistableUriPermission(tree, grantFlags)
 
@@ -110,18 +126,13 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
 
   override suspend fun rememberDownloads() =
     withContext(Dispatchers.IO) {
-      saveLocation(null, (current as? Destination.Folder)?.uri)
+      saveLocation(null, (cleanupDestination as? Destination.Folder)?.uri)
     }
 
   @Suppress("UseKtx")
   private fun saveLocation(uri: String?, previous: String?) {
 
-    val editor = preferences.edit()
-    if (uri == null) {
-      editor.remove("tree").putBoolean("downloadRoot", true)
-    } else {
-      editor.putString("tree", uri)
-    }
+    val editor = preferences.edit().putString("tree", uri)
 
     // Release the previous grant only after the new location is on disk.
     if (!editor.commit()) {
@@ -194,8 +205,7 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
     val uri =
       when (destination) {
         is Destination.Folder -> createDocument(destination, name, mime, requests)
-        Destination.Downloads,
-        Destination.DownloadRoot -> {
+        Destination.Downloads -> {
           if (Build.VERSION.SDK_INT < 29) {
             throw IOException("Choose a folder before saving on this device.")
           }
@@ -207,7 +217,7 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
 
               put(MediaStore.Downloads.MIME_TYPE, mime)
 
-              put(MediaStore.Downloads.RELATIVE_PATH, destination.downloadPath)
+              put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/")
 
               put(MediaStore.Downloads.IS_PENDING, 1)
             }
@@ -283,12 +293,19 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
   }
 }
 
-internal val Destination.downloadPath: String
-  get() = when (this) {
-    Destination.Downloads -> "${Environment.DIRECTORY_DOWNLOADS}/Snap Copy/"
-    Destination.DownloadRoot -> "${Environment.DIRECTORY_DOWNLOADS}/"
-    is Destination.Folder -> error("A document tree has no MediaStore path.")
+internal fun downloadsPickerStart(): Uri = DocumentsContract.buildDocumentUri(
+  "com.android.externalstorage.documents",
+  "primary:${Environment.DIRECTORY_DOWNLOADS}",
+)
+
+private fun Destination.matchesFolder(tree: Uri): Boolean {
+
+  if (this is Destination.Folder || !DocumentsContract.isTreeUri(tree)) return false
+  if (tree.authority == "com.android.providers.downloads.documents") {
+    return DocumentsContract.getTreeDocumentId(tree).trimEnd('/') == "downloads"
   }
+  return tree.primaryStoragePath() == Environment.DIRECTORY_DOWNLOADS
+}
 
 // Only the system external storage provider defines "primary:" document IDs.
 internal fun Uri.primaryStoragePath(): String? {

@@ -14,6 +14,13 @@ import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.folderDisplayName
 import cc.snapcopy.app.data.primaryStoragePath
 
+private enum class FolderChoice {
+
+  CURRENT,
+  DOWNLOADS,
+  BROWSE,
+}
+
 private data class FolderItem(
   val title: String,
   val description: String,
@@ -22,8 +29,6 @@ private data class FolderItem(
 
 private val downloads =
   FolderItem("Downloads", "Internal storage / Download", R.drawable.ic_download)
-
-private val snapCopy = FolderItem("Snap Copy", "Download / Snap Copy")
 
 private val browse = FolderItem("Browse folders", "Choose another location")
 
@@ -36,29 +41,35 @@ internal fun SaveLocationDialog(
 ) {
 
   val active = folderItem(current)
+  val selected = if (active == downloads) FolderChoice.DOWNLOADS else FolderChoice.CURRENT
 
-  SnapCopyDialog("Save location", "Cancel", onDismiss) {
-    FolderOption(active, checked = true, onClick = onDismiss)
+  ChoiceDialog(
+    title = "Save location",
+    current = selected,
+    onContinue = { choice ->
+      onDismiss()
+      when (choice) {
+        FolderChoice.CURRENT -> Unit
+        FolderChoice.DOWNLOADS -> onDownloads()
+        FolderChoice.BROWSE -> onBrowse()
+      }
+    },
+    onCancel = onDismiss,
+  ) { choice, select ->
+    FolderOption(active, choice == selected) { select(selected) }
 
     if (Build.VERSION.SDK_INT >= 29 && active != downloads) {
-      FolderOption(downloads) {
-        onDismiss()
-        onDownloads()
-      }
+      FolderOption(downloads, choice == FolderChoice.DOWNLOADS) { select(FolderChoice.DOWNLOADS) }
     }
 
-    FolderOption(browse) {
-      onDismiss()
-      onBrowse()
-    }
+    FolderOption(browse, choice == FolderChoice.BROWSE) { select(FolderChoice.BROWSE) }
   }
 }
 
 @Composable
 private fun folderItem(destination: Destination): FolderItem =
   when (destination) {
-    Destination.Downloads -> snapCopy
-    Destination.DownloadRoot -> downloads
+    Destination.Downloads -> downloads
     is Destination.Folder -> customFolder(destination)
   }
 
@@ -109,7 +120,7 @@ private fun localFolder(tree: Uri): FolderItem? {
 }
 
 @Composable
-private fun FolderOption(item: FolderItem, checked: Boolean = false, onClick: () -> Unit) {
+private fun FolderOption(item: FolderItem, checked: Boolean, onClick: () -> Unit) {
 
   DialogOption(
     label = item.title,

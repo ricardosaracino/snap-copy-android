@@ -168,7 +168,9 @@ private fun PreviewScreen(state: GalleryState) {
       )
 
       state.keyPrompt?.let { TransferKeyDialog(it, onUnlock = {}, onCancel = {}) }
-      state.cleanup?.let { DeduplicateDialog(it, onScan = {}, onDelete = {}, onCancel = {}) }
+      state.cleanup?.let {
+        DeduplicateDialog(it, onScan = {}, onDelete = {}, onCancel = {}, onAccess = {})
+      }
     }
   }
 }

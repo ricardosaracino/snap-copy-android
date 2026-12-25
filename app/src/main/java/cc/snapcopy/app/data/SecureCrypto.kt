@@ -11,7 +11,9 @@ import java.io.InputStream
 import java.text.Normalizer
 import java.util.Base64
 
-internal class InvalidSecureData : IOException("Couldn’t verify the encrypted file.")
+internal open class InvalidSecureData : IOException("Couldn’t verify the encrypted file.")
+
+internal class TransferKeyMismatch : InvalidSecureData()
 
 internal fun verified(condition: Boolean) {
 
@@ -134,7 +136,11 @@ internal class SecureKeys private constructor(
         )
         verified(status == 0)
 
-        val key = decrypt(manifest.wrapped, manifest.context(id, "wrap"), manifest.nonce, wrapping)
+        val key = try {
+          decrypt(manifest.wrapped, manifest.context(id, "wrap"), manifest.nonce, wrapping)
+        } catch (_: InvalidSecureData) {
+          throw TransferKeyMismatch()
+        }
         try {
           val context = "SnapCopy".encodeToByteArray()
           verified(sodium.crypto_kdf_derive_from_key(name, 32, 1L, context, key) == 0)

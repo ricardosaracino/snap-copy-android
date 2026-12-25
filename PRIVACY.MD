@@ -1,6 +1,6 @@
 # Snap Copy for Android Privacy Policy
 
-Last updated December 22, 2026
+Last updated December 25, 2026
 
 Snap Copy for Android, developed by Ricardo Saracino, lets you receive files from [Snap Copy](https://snapcopy.cc/) without an account.
 
@@ -35,13 +35,17 @@ When you allow camera access and open the scanner, Google ML Kit reads QR codes 
 ## Previews and downloads
 
 - Android may retain the transfer ID and sharing mode to restore your screen. Snap Copy can reuse Standard Share previews in memory. Secure Share previews are decrypted in memory for display. The app disables disk caching for both types of preview.
-- Snap Copy remembers your save location. If you choose a folder, the app keeps permission to read and write there. It checks existing filenames to avoid overwriting files. Tap **Folder** to change the location. After switching folders, Snap Copy asks Android to release any permission it kept for the previous folder. Clearing app storage resets the preference.
+- On Android 10 and newer, Snap Copy saves new files in Downloads by default without asking for storage access. On Android 8 and 9, you choose a folder first. Tap **Folder** to change the location. Snap Copy remembers your choice, keeps permission to read and write in a folder you select and checks existing filenames to avoid overwriting files. When you switch folders, Snap Copy asks Android to release the previous folder grant. Clearing app storage resets the preference.
 - **Secure Share downloads are decrypted copies.** Anyone with access to the folder may be able to read them. Downloads remain after locking or expiry. Use your file manager to delete them.
 - If you choose a cloud folder, its provider may receive decrypted files and sync changes, including deletions, across devices. Its privacy and retention policies apply.
 
 ## Duplicate cleanup
 
-**Deduplicate** checks the current save folder and skips subfolders. In the built-in Downloads locations, it checks only files saved by Snap Copy. In a custom folder, it can also read and delete duplicates saved by other apps. If the folder provider syncs files, reading them may download copies from that provider.
+**Deduplicate** checks files saved by any app directly in the current save folder. It skips subfolders. If the folder provider syncs files, reading them may download copies from that provider.
+
+On Android 11 and newer, checking Downloads requires **All files access**. Android gives apps with this permission broad access to read, change and delete files across shared storage. Snap Copy uses it only to check and remove duplicates directly in Downloads. You can decline and still download files. Switching folders does not revoke All files access. You can turn it off in Android settings.
+
+On Android 10, Snap Copy asks for folder access to check Downloads. When you select a custom folder, Snap Copy uses the permission you already granted for that folder.
 
 When you tap **Continue**, the app compares files of the same size on your device. It does not send their contents or fingerprints to Snap Copy. You review the count and total size before tapping **Delete**. The app rechecks both copies and skips files that have changed or can no longer be read. Cancelling stops further deletions. Snap Copy cannot undo completed deletions.
 

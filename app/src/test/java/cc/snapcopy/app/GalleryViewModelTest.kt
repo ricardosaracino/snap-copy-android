@@ -1,13 +1,17 @@
 package cc.snapcopy.app
 
+import cc.snapcopy.app.data.CleanupAccess
 import cc.snapcopy.app.data.Deduplicator
 import cc.snapcopy.app.data.DeleteOrder
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.FolderAccess
+import cc.snapcopy.app.data.InvalidSecureData
 import cc.snapcopy.app.data.SecureTransfers
 import cc.snapcopy.app.data.TransferFile
+import cc.snapcopy.app.data.TransferKeyMismatch
 import cc.snapcopy.app.data.TransferLink
 import cc.snapcopy.app.data.TransferRequests
+import cc.snapcopy.app.data.TransferUnavailable
 import cc.snapcopy.app.data.Transfers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +80,8 @@ class GalleryViewModelTest {
         }
 
         override suspend fun rememberDownloads() = Unit
+        override suspend fun grantCleanupFolder(destination: Destination, uri: String) =
+            error("Unexpected folder grant")
         override suspend fun remember(uri: String): Destination.Folder {
             directory = uri
             available = true
@@ -106,7 +112,7 @@ class GalleryViewModelTest {
         override suspend fun unlock(secret: ByteArray, requests: TransferRequests) {
             keyBytes = secret
             if (secret.decodeToString() == "wait") gate.await()
-            if (secret.decodeToString() == "wrong") throw IOException()
+            if (secret.decodeToString() == "wrong") throw TransferKeyMismatch()
         }
 
         override suspend fun list(id: String, requests: TransferRequests): List<TransferFile> {
@@ -139,7 +145,10 @@ class GalleryViewModelTest {
         secure.unlock("ab")
         assertTrue(sessions.isEmpty())
         secure.unlock("wrong")
-        assertNotNull(secure.state.value.keyPrompt?.error)
+        assertEquals(
+            "Couldn’t unlock these files. Check the transfer key.",
+            secure.state.value.keyPrompt?.error,
+        )
         assertTrue(sessions.single().closed)
         assertTrue(sessions.single().keyBytes!!.all { it == 0.toByte() })
         secure.unlock("correct")
@@ -168,21 +177,29 @@ class GalleryViewModelTest {
 
     @Test
     fun failedSessionCreationLeavesTheKeyPromptReadyForRetry() {
-        var attempts = 0
+        val errors = listOf(
+            IllegalArgumentException() to "Secure downloads are unavailable on this device.",
+            IOException() to "Couldn’t load this transfer. Check your connection and try again.",
+            TransferUnavailable() to "This link has expired or is no longer available.",
+            InvalidSecureData() to "Couldn’t verify this secure transfer.",
+        )
+        val failures = errors.iterator()
         val secure = GalleryViewModel(
             api,
             folders,
             secureFactory = {
-                if (++attempts == 1) throw IOException("Unable to create session")
+                if (failures.hasNext()) throw failures.next().first
                 Secure()
             },
             now = { now },
         )
         secure.open(TransferLink("one", secure = true))
-        secure.unlock("correct")
-        val prompt = requireNotNull(secure.state.value.keyPrompt)
-        assertFalse(prompt.busy)
-        assertNotNull(prompt.error)
+        for ((_, expected) in errors) {
+            secure.unlock("asdf")
+            val prompt = requireNotNull(secure.state.value.keyPrompt)
+            assertFalse(prompt.busy)
+            assertEquals(expected, prompt.error)
+        }
         secure.unlock("correct")
         dispatcher.scheduler.runCurrent()
         assertEquals(listOf(files.first()), secure.state.value.files)
@@ -209,6 +226,43 @@ class GalleryViewModelTest {
         assertEquals(KeyPrompt(), secure.state.value.keyPrompt)
         secure.dismissKey()
         assertNull(secure.state.value.id)
+    }
+
+    @Test
+    fun downloadsMustHaveAccessBeforeScanningAndStillRequireConfirmation() {
+        var granted = false
+        val root = Destination.Downloads
+        val downloads = object : FolderAccess by folders {
+            override val current = root
+            override val cleanupDestination = root
+            override fun requiredCleanupAccess(destination: Destination) =
+                if (granted) null else CleanupAccess.ALL_FILES
+        }
+        val gallery = GalleryViewModel(api, downloads, { error("Unexpected secure transfer") })
+        savedFiles.add("original", 1)
+        savedFiles.add("outside", 2)
+        gallery.deduplicate()
+        assertEquals(Cleanup.Access(root, CleanupAccess.ALL_FILES), gallery.state.value.cleanup)
+        gallery.scanDuplicates(DeleteOrder.NEWEST_FIRST)
+        gallery.cleanupAccessReturned(null)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertFalse(gallery.state.value.locked)
+        assertTrue(gallery.state.value.notice!!.contains("No files were checked"))
+        assertTrue(savedFiles.reads.isEmpty())
+
+        gallery.deduplicate()
+        gallery.onForeground()
+        granted = true
+        gallery.cleanupAccessReturned(null)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(Cleanup.Choose(root), gallery.state.value.cleanup)
+        gallery.scanDuplicates(DeleteOrder.NEWEST_FIRST)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(1, (gallery.state.value.cleanup as Cleanup.Review).plan.count)
+        assertTrue(savedFiles.removed.isEmpty())
+        gallery.deleteDuplicates()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("outside"), savedFiles.removed)
     }
 
     @Test

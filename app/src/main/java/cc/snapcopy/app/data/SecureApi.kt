@@ -6,10 +6,11 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.Response
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.Closeable
-import java.io.IOException
 import java.time.Instant
+import java.time.format.DateTimeParseException
 
 // Each v2 key derivation needs 64 MiB. A cancelled native call can outlive its dialog.
 private val keyDerivation = Semaphore(1)
@@ -52,7 +53,9 @@ class SecureApi(
       clockOffset = now.epochSecond - server.epochSecond
     }
     val local = expires.plusSeconds(clockOffset)
-    verified(local > now && (server == null || expires > server))
+    if (local <= now || (server != null && expires <= server)) {
+      throw TransferUnavailable()
+    }
     deadline = local
   }
 
@@ -73,7 +76,9 @@ class SecureApi(
         }
         try {
           requests.checkActive()
-          verified(deadline > Instant.now())
+          if (deadline <= Instant.now()) {
+            throw TransferUnavailable()
+          }
           keys = opened
         } finally {
           if (keys !== opened) {
@@ -81,8 +86,12 @@ class SecureApi(
           }
         }
       }
+    } catch (_: JSONException) {
+      throw InvalidSecureData()
+    } catch (_: DateTimeParseException) {
+      throw InvalidSecureData()
     } catch (error: LinkageError) {
-      throw IOException("Secure downloads are unavailable on this device.", error)
+      throw IllegalStateException("Secure downloads are unavailable on this device.", error)
     } finally {
       secret.fill(0)
     }

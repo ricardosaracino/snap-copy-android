@@ -5,6 +5,7 @@ import cc.snapcopy.app.data.SecureApi
 import cc.snapcopy.app.data.SecureManifest
 import cc.snapcopy.app.data.TransferLink
 import cc.snapcopy.app.data.TransferRequests
+import cc.snapcopy.app.data.TransferUnavailable
 import cc.snapcopy.app.data.chunkSize
 import cc.snapcopy.app.data.encodeTransferKey
 import cc.snapcopy.app.data.encryptedSize
@@ -103,22 +104,29 @@ class SecureTransferTest {
     fun invalidOrExpiredManifestsStopBeforeListingAndNeverSendTheKey() = runBlocking {
         MockWebServer().use { server ->
             server.start()
-            server.enqueue(MockResponse.Builder().body(manifest).build())
-            server.enqueue(
-                MockResponse.Builder().addHeader("Transfer-Expires-At", "2000-01-01T00:00:00Z")
-                    .body(manifest).build(),
+            fun response(expiry: String, body: String = manifest) =
+                MockResponse.Builder().addHeader("Transfer-Expires-At", expiry).body(body).build()
+
+            val validExpiry = "2099-01-01T00:00:00Z"
+            val invalid = InvalidSecureData::class.java
+            val unavailable = TransferUnavailable::class.java
+            val cases = listOf(
+                MockResponse.Builder().body(manifest).build() to invalid,
+                response("invalid") to invalid,
+                response("2000-01-01T00:00:00Z") to unavailable,
+                response(validExpiry, manifest.replace("Argon2id", "other")) to invalid,
+                response(validExpiry, "<html>") to invalid,
+                MockResponse.Builder().code(404).build() to unavailable,
+                MockResponse.Builder().code(410).build() to unavailable,
             )
-            server.enqueue(
-                MockResponse.Builder().addHeader("Transfer-Expires-At", "2099-01-01T00:00:00Z")
-                    .body(manifest.replace("Argon2id", "other")).build(),
-            )
-            repeat(3) {
+            for ((response, expected) in cases) {
+                server.enqueue(response)
                 val api = SecureApi(
                     id, { _, _, _, _, _, _ -> error("Unexpected write") }, server.url("/api/v2/"),
                 )
                 val bytes = "test key".encodeToByteArray()
                 val result = runCatching { api.unlock(bytes, TransferRequests()) }
-                assertTrue(result.exceptionOrNull() is InvalidSecureData)
+                assertEquals(expected, result.exceptionOrNull()?.javaClass)
                 assertTrue(bytes.all { it == 0.toByte() })
                 val request = server.takeRequest()
                 assertEquals("GET", request.method)
@@ -127,7 +135,7 @@ class SecureTransferTest {
                 assertEquals(0L, request.bodySize)
                 api.close()
             }
-            assertEquals(3, server.requestCount)
+            assertEquals(cases.size, server.requestCount)
         }
     }
 }

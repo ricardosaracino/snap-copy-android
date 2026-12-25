@@ -20,6 +20,8 @@ import java.util.concurrent.TimeUnit
 internal class InvalidTransferException(cause: Throwable? = null) :
   IOException("This transfer has an invalid file list.", cause)
 
+internal class TransferUnavailable : IOException("File is no longer available.")
+
 interface Transfers {
 
   suspend fun list(id: String, requests: TransferRequests): List<TransferFile>
@@ -91,14 +93,11 @@ class TransferRequests {
 
         checkActive()
 
+        if (response.code == 404 || response.code == 410) {
+          throw TransferUnavailable()
+        }
         if (response.code != 200) {
-          throw IOException(
-            if (response.code == 404) {
-              "File is no longer available."
-            } else {
-              "Server returned HTTP ${response.code}."
-            },
-          )
+          throw IOException("Server returned HTTP ${response.code}.")
         }
 
         read(response)

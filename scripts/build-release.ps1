@@ -88,7 +88,7 @@ try {
   $release = $metadata.elements[0]
   $unsignedApk = Join-Path $buildDirectory $release.outputFile
 
-  & (Join-Path $PSScriptRoot 'check-scanner-apk.ps1') -ApkPath $unsignedApk -SdkPath $SdkPath
+  & (Join-Path $PSScriptRoot 'check-release-apk.ps1') -ApkPath $unsignedApk -SdkPath $SdkPath
 
   $temporaryDirectory = Join-Path $buildDirectory ('.signing-' + [guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $temporaryDirectory | Out-Null

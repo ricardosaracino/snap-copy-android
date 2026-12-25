@@ -1,49 +1,46 @@
 package cc.snapcopy.app.data
 
-import android.content.ContentResolver
-import android.content.ContentUris
+import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
-import android.provider.MediaStore
-import androidx.annotation.RequiresApi
 import androidx.core.net.toUri
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.LinkOption
 
-// Older system pickers can grant a tree URI for the shared Downloads directory itself.
-internal fun Destination.cleanupLocation(): Destination {
+internal class AndroidDuplicateStorage(private val context: Context) : DuplicateStorage {
 
-  if (this !is Destination.Folder) {
-    return this
+  private val resolver = context.contentResolver
+
+  override suspend fun list(destination: Destination): List<SavedFile> {
+
+    if (destination is Destination.Folder) return documents(destination.uri.toUri(), null)
+
+    val directory = downloads(destination)
+    val files = directory.listFiles() ?: throw IOException("Couldn’t read Downloads.")
+    return files.mapNotNull { file ->
+      currentCoroutineContext().ensureActive()
+      snapshot(directory, file)
+    }
   }
 
-  val tree = uri.toUri()
-  val downloads = if (tree.authority == "com.android.providers.downloads.documents") {
-    DocumentsContract.isTreeUri(tree) &&
-      DocumentsContract.getTreeDocumentId(tree).trimEnd('/') == "downloads"
-  } else {
-    tree.primaryStoragePath() == Environment.DIRECTORY_DOWNLOADS
+  override fun open(file: SavedFile): InputStream {
+
+    if (file.uri.startsWith("file:")) {
+      return Files.newInputStream(File(URI(file.uri)).toPath(), LinkOption.NOFOLLOW_LINKS)
+    }
+    return resolver.openInputStream(file.uri.toUri()) ?: throw IOException("Couldn’t open file.")
   }
-
-  return if (downloads) Destination.DownloadRoot else this
-}
-
-internal class AndroidDuplicateStorage(
-  private val resolver: ContentResolver,
-  private val packageName: String,
-) : DuplicateStorage {
-
-  override suspend fun list(destination: Destination): List<SavedFile> =
-    query(destination, null)
-
-  override fun open(file: SavedFile): InputStream =
-    resolver.openInputStream(file.uri.toUri()) ?: throw IOException("Couldn’t open file.")
 
   override suspend fun deleteIfUnchanged(
     destination: Destination,
@@ -51,33 +48,65 @@ internal class AndroidDuplicateStorage(
     remove: SavedFile,
   ): Boolean {
 
-    // Reading large files can take time. Recheck both rows after closing the streams.
+    // Reading large files can take time. Recheck both entries after closing the streams.
+    if (destination is Destination.Folder) {
+      val tree = destination.uri.toUri()
+      val uri = remove.uri.toUri()
+      if (
+        documents(tree, keep.uri.toUri()).singleOrNull() != keep ||
+        documents(tree, uri).singleOrNull() != remove
+      ) {
+        return false
+      }
+
+      currentCoroutineContext().ensureActive()
+      return DocumentsContract.deleteDocument(resolver, uri)
+    }
+
+    val directory = downloads(destination)
+    val copy = File(directory, remove.name)
     if (
-      (query(destination, keep).singleOrNull() != keep) ||
-      (query(destination, remove).singleOrNull() != remove)
+      snapshot(directory, File(directory, keep.name)) != keep ||
+      snapshot(directory, copy) != remove
     ) {
       return false
     }
-
     currentCoroutineContext().ensureActive()
-    val uri = remove.uri.toUri()
-    return when {
-      destination is Destination.Folder -> DocumentsContract.deleteDocument(resolver, uri)
-      Build.VERSION.SDK_INT >= 29 ->
-        resolver.delete(uri, downloadFilter, arrayOf(destination.downloadPath, packageName)) == 1
-      else -> false
-    }
+    return copy.delete()
   }
 
-  private suspend fun query(destination: Destination, file: SavedFile?): List<SavedFile> {
+  // Android 11+ excludes the Downloads root from the folder picker. Read its direct
+  // children, including files that have no MediaStore row, only with explicit access.
+  private fun downloads(destination: Destination): File {
 
-    currentCoroutineContext().ensureActive()
-    val uri = file?.uri?.toUri()
-    return when {
-      destination is Destination.Folder -> documents(destination.uri.toUri(), uri)
-      Build.VERSION.SDK_INT >= 29 -> downloads(destination, uri)
-      else -> throw IOException("Choose a subfolder to check for duplicates.")
+    if (
+      destination != Destination.Downloads || Build.VERSION.SDK_INT < 30 ||
+      !Environment.isExternalStorageManager()
+    ) {
+      throw SecurityException("Folder access is required.")
     }
+    val storage = context.getSystemService(StorageManager::class.java)
+    val volume = storage.primaryStorageVolume.directory ?: throw IOException("Storage unavailable.")
+    val directory = File(volume, Environment.DIRECTORY_DOWNLOADS)
+    if (Files.isSymbolicLink(directory.toPath())) throw IOException("Invalid Downloads folder.")
+    return directory
+  }
+
+  private fun snapshot(directory: File, file: File): SavedFile? {
+
+    if (
+      file.parentFile != directory || Files.isSymbolicLink(file.toPath()) || !file.isFile ||
+      file.name.startsWith(".pending-") || file.name.startsWith(".trashed-")
+    ) {
+      return null
+    }
+    return SavedFile(
+      file.toURI().toString(),
+      file.name,
+      file.length(),
+      file.lastModified(),
+      file.canWrite(),
+    )
   }
 
   private suspend fun documents(tree: Uri, file: Uri?): List<SavedFile> {
@@ -111,31 +140,6 @@ internal class AndroidDuplicateStorage(
     }
   }
 
-  @get:RequiresApi(29)
-  private val downloadFilter: String
-    get() = "${MediaStore.Downloads.RELATIVE_PATH} = ? AND " +
-      "${MediaStore.Downloads.OWNER_PACKAGE_NAME} = ? AND ${MediaStore.Downloads.IS_PENDING} = 0"
-
-  @RequiresApi(29)
-  private suspend fun downloads(destination: Destination, file: Uri?): List<SavedFile> {
-
-    val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-    val columns = arrayOf(
-      MediaStore.Downloads._ID,
-      MediaStore.Downloads.DISPLAY_NAME,
-      MediaStore.Downloads.SIZE,
-      MediaStore.Downloads.DATE_MODIFIED,
-    )
-    val args = arrayOf(destination.downloadPath, packageName)
-
-    val cursor = resolver.query(file ?: collection, columns, downloadFilter, args, null)
-    return cursor.readFiles(columns) { index ->
-      if (isNull(index[0])) return@readFiles null
-      savedFile(index, ContentUris.withAppendedId(collection, getLong(index[0])), canDelete = true)
-    }
-  }
-
-  // Both projections start with the provider ID, display name, size and modification time.
   private fun Cursor.savedFile(index: IntArray, uri: Uri, canDelete: Boolean) =
     SavedFile(
       uri.toString(),

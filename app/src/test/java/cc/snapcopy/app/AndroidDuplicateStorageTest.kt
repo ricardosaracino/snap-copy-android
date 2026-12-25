@@ -5,15 +5,20 @@ import android.content.ContentValues
 import android.content.pm.ProviderInfo
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Environment
+import android.os.Process
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
-import android.provider.MediaStore
 import cc.snapcopy.app.data.AndroidDuplicateStorage
 import cc.snapcopy.app.data.AndroidStorage
+import cc.snapcopy.app.data.CleanupAccess
+import cc.snapcopy.app.data.Deduplicator
+import cc.snapcopy.app.data.DeleteOrder
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.SavedFile
 import cc.snapcopy.app.data.TransferRequests
-import cc.snapcopy.app.data.cleanupLocation
+import cc.snapcopy.app.data.downloadsPickerStart
 import cc.snapcopy.app.data.folderDisplayName
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -25,15 +30,32 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowContentResolver
+import org.robolectric.shadows.ShadowEnvironment
+import org.robolectric.shadows.StorageVolumeBuilder
+import java.io.File
 import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class AndroidDuplicateStorageTest {
     private val context = RuntimeEnvironment.getApplication()
-    private val storage = AndroidDuplicateStorage(context.contentResolver, context.packageName)
+    private val storage = AndroidDuplicateStorage(context)
+
+    @Implements(Environment::class)
+    class DownloadsEnvironment : ShadowEnvironment() {
+        companion object {
+            var granted = false
+
+            @JvmStatic
+            @Implementation
+            fun isExternalStorageManager() = granted
+        }
+    }
 
     private fun provide(
         authority: String,
@@ -63,24 +85,84 @@ class AndroidDuplicateStorageTest {
     }
 
     @Test
-    fun downloadsQueriesOnlyOwnedCompletedFilesAtTheExactDestination() = runBlocking {
-        val root = DocumentsContract.buildTreeDocumentUri(
-            "com.android.externalstorage.documents", "primary:Download",
-        )
-        assertEquals(Destination.DownloadRoot, Destination.Folder(root.toString()).cleanupLocation())
-        val paths = mutableListOf<String>()
-        provide(MediaStore.AUTHORITY) { uri, columns, selection, args ->
-            assertEquals(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), uri)
-            assertTrue(requireNotNull(selection).contains("relative_path = ?"))
-            assertTrue(selection.contains("owner_package_name = ?"))
-            assertTrue(selection.contains("is_pending = 0"))
-            assertEquals(context.packageName, requireNotNull(args)[1])
-            paths.add(args[0])
-            MatrixCursor(columns).apply { addRow(arrayOf<Any>(42L, "test.txt", 2L, 5L)) }
+    @Config(shadows = [DownloadsEnvironment::class])
+    fun downloadsIncludesUnindexedFilesFromOtherAppsAndRechecksAccess() {
+        val root = Destination.Downloads
+        val access = AndroidStorage(context)
+        val volume = StorageVolumeBuilder(
+            "primary", context.cacheDir, "Internal", Process.myUserHandle(), Environment.MEDIA_MOUNTED,
+        ).setIsPrimary(true).build()
+        shadowOf(context.getSystemService(StorageManager::class.java)).addStorageVolume(volume)
+        val folder = File(context.cacheDir, "Download").apply { mkdirs() }
+        val keep = File(folder, "image.jpg").apply { writeText("same") }
+        val copy = File(folder, "image (1).jpg").apply { writeText("same") }
+        keep.setLastModified(1_700_000_000_000L)
+        val other = File(folder, "other.bin").apply { writeText("diff") }
+        File(folder, ".pending-1-photo.jpg").writeText("same")
+        File(folder, ".trashed-1-photo.jpg").writeText("same")
+        val child = File(folder, "child").apply { mkdirs() }
+        File(child, "nested.jpg").writeText("same")
+
+        DownloadsEnvironment.granted = false
+        assertEquals(CleanupAccess.ALL_FILES, access.requiredCleanupAccess(root))
+        assertThrows(SecurityException::class.java) { runBlocking { storage.list(root) } }
+        DownloadsEnvironment.granted = true
+        assertNull(access.requiredCleanupAccess(root))
+        val listed = runBlocking { storage.list(root) }
+        assertEquals(setOf(keep.name, copy.name, other.name), listed.map { it.name }.toSet())
+        storage.open(listed.single { it.name == keep.name }).use {
+            assertEquals("same", it.reader().readText())
         }
-        assertEquals(1, storage.list(Destination.Downloads).size)
-        assertEquals(1, storage.list(Destination.DownloadRoot).size)
-        assertEquals(listOf("Download/Snap Copy/", "Download/"), paths)
+        val cleanup = Deduplicator(storage)
+        val plan = runBlocking { cleanup.scan(root, DeleteOrder.NEWEST_FIRST) { _, _ -> } }
+        assertEquals(1, plan.count)
+        assertEquals(copy.name, plan.duplicates.single().remove.name)
+        DownloadsEnvironment.granted = false
+        assertThrows(SecurityException::class.java) {
+            runBlocking { cleanup.delete(plan) { _, _ -> } }
+        }
+        assertTrue(copy.exists())
+        DownloadsEnvironment.granted = true
+        assertEquals(1, runBlocking { cleanup.delete(plan) { _, _ -> } })
+        assertFalse(copy.exists())
+        assertTrue(keep.exists() && other.exists() && File(child, "nested.jpg").exists())
+    }
+
+    @Test
+    fun downloadsIsTheDefaultAndOnlyAcceptsTheExactFolderGrant() {
+        val access = AndroidStorage(context)
+        val folder = Destination.Downloads
+        val start = downloadsPickerStart()
+        assertEquals(folder, access.current)
+        assertEquals("primary:Download", DocumentsContract.getDocumentId(start))
+        val wrong = DocumentsContract.buildTreeDocumentUri(
+            start.authority!!, "primary:Download/Snap Copy",
+        )
+        assertThrows(IOException::class.java) {
+            runBlocking { access.grantCleanupFolder(folder, wrong.toString()) }
+        }
+        val tree = DocumentsContract.buildTreeDocumentUri(start.authority!!, "primary:Download")
+        runBlocking { access.grantCleanupFolder(folder, tree.toString()) }
+        assertEquals(folder, access.current)
+        assertEquals(Destination.Folder(tree.toString()), AndroidStorage(context).cleanupDestination)
+        runBlocking { access.rememberDownloads() }
+        assertFalse(context.contentResolver.persistedUriPermissions.any { it.uri == tree })
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun androidTenUsesTheActualDownloadsTreeGrant() = runBlocking {
+        val access = AndroidStorage(context)
+        access.rememberDownloads()
+        val root = Destination.Downloads
+        assertEquals(CleanupAccess.FOLDER, access.requiredCleanupAccess(root))
+        val tree = DocumentsContract.buildTreeDocumentUri(
+            "com.android.providers.downloads.documents", "downloads",
+        )
+        access.grantCleanupFolder(root, tree.toString())
+        val picked = Destination.Folder(tree.toString())
+        assertEquals(picked, access.cleanupDestination)
+        assertNull(access.requiredCleanupAccess(picked))
     }
 
     @Test

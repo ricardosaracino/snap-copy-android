@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## [2.0.1] - Draft
+
+<en-US>
+- Save directly to Downloads by default on Android 10 and newer. Your custom folder stays selected.
+- Allow access to find duplicates saved by any app in Downloads. Review the results before deleting.
+- Tap Continue to apply folder, duplicate cleanup and color choices.
+- Fix secure links failing to unlock with the right key and show clearer errors.
+</en-US>
+
+## [2.0.0] - Draft
+
 <en-US>
 - Open secure links or QR codes. Your key stays on this device. Locking the gallery leaves downloads readable.
 - Refreshing keeps selections and reuses unchanged previews.

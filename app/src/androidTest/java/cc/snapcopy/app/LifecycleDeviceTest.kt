@@ -135,6 +135,8 @@ class LifecycleDeviceTest {
             override suspend fun writable(destination: Destination) = true
             override suspend fun remember(uri: String) = Destination.Folder(uri)
             override suspend fun rememberDownloads() = Unit
+            override suspend fun grantCleanupFolder(destination: Destination, uri: String) =
+                error("Unexpected folder grant")
         }
         val factory = viewModelFactory {
             initializer { GalleryViewModel(api, folders, { error("Unexpected secure transfer") }) }

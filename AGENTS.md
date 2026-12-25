@@ -28,8 +28,16 @@ Run the applicable checks below before handing back changes. Work from the repos
   font sizes or copy colors from mockups. Check the default palette and system light and dark modes.
 - Use `SnapCopyDialog` for dialogs, `DialogOption` for choices and `ProgressDialog` for ongoing work.
   Keep titles, body text, spacing, actions and input behavior consistent across screens.
-- Reuse established controls for the same kind of input. Show selected options with the shared
-  tint and outline, preserve accessibility semantics and keep destructive actions explicit.
+- Reuse the existing control and match its layout and behavior. Do not create a new button style
+  or input pattern when the app already has one for the same task.
+- Use the shared `ChoiceDialog` for Save location, Deduplicate, App colors and similar choices.
+  Follow Save location’s layout with stacked, full-width `DialogOption` rows, a leading icon,
+  a left-aligned label and supporting text. Keep the shared spacing, selection tint, outline
+  and accessibility semantics.
+- In these dialogs, tapping a row only changes the pending selection. Keep Cancel and Continue
+  together. Continue applies the choice, Cancel discards it and Delete requires separate confirmation.
+- Compare matching controls on screen and test their layout and interaction before handing back UI
+  changes.
 
 ## Format changed files
 

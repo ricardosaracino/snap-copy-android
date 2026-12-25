@@ -90,9 +90,13 @@ sealed interface Destination {
 
   data object Downloads : Destination
 
-  data object DownloadRoot : Destination
-
   data class Folder(val uri: String) : Destination
+}
+
+enum class CleanupAccess {
+
+  FOLDER,
+  ALL_FILES,
 }
 
 interface FolderAccess {
@@ -101,6 +105,10 @@ interface FolderAccess {
 
   val cleanupDestination: Destination?
     get() = current
+
+  fun requiredCleanupAccess(destination: Destination): CleanupAccess? = null
+
+  suspend fun grantCleanupFolder(destination: Destination, uri: String)
 
   val deduplicator: Deduplicator
 

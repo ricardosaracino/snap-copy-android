@@ -89,18 +89,27 @@ internal fun ThemeDialog(
   onDismiss: () -> Unit,
 ) {
 
-  SnapCopyDialog("App colors", "Cancel", onDismiss) {
-    DialogOption("Snap Copy", active = !systemColors, description = "Fuchsia on charcoal") {
-      onSelect(false)
-    }
+  ChoiceDialog(
+    title = "App colors",
+    current = systemColors,
+    onContinue = onSelect,
+    onCancel = onDismiss,
+  ) { choice, select ->
+    DialogOption(
+      label = "Snap Copy",
+      active = choice == false,
+      description = "Fuchsia on charcoal",
+      icon = R.drawable.ic_palette,
+    ) { select(false) }
     DialogOption(
       label = "System",
-      active = systemColors,
+      active = choice == true,
       description = if (Build.VERSION.SDK_INT >= 31) {
         "Use your device’s colors and light or dark mode"
       } else {
         "Follow your device’s light or dark mode"
       },
-    ) { onSelect(true) }
+      icon = R.drawable.ic_palette,
+    ) { select(true) }
   }
 }

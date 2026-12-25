@@ -4,12 +4,14 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
@@ -30,10 +32,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import cc.snapcopy.app.data.AndroidStorage
+import cc.snapcopy.app.data.CleanupAccess
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.SecureApi
 import cc.snapcopy.app.data.StandardApi
 import cc.snapcopy.app.data.TransferLink
+import cc.snapcopy.app.data.downloadsPickerStart
 import cc.snapcopy.app.data.transferLink
 import cc.snapcopy.app.ui.DeduplicateDialog
 import cc.snapcopy.app.ui.SaveLocationDialog
@@ -128,6 +132,11 @@ class MainActivity : ComponentActivity() {
             model.folderPicked(uri?.toString())
           }
 
+        val cleanupAccess = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
+          val uri = if (result.resultCode == RESULT_OK) result.data?.data else null
+          model.cleanupAccessReturned(uri?.toString())
+        }
+
         LaunchedEffect(state.launchPicker) {
 
           if (state.launchPicker) {
@@ -194,6 +203,7 @@ class MainActivity : ComponentActivity() {
             onScan = model::scanDuplicates,
             onDelete = model::deleteDuplicates,
             onCancel = model::cancelCleanup,
+            onAccess = { requestCleanupAccess(it.required, cleanupAccess) },
           )
         }
 
@@ -221,6 +231,30 @@ class MainActivity : ComponentActivity() {
           }
         }
       }
+    }
+  }
+
+  private fun requestCleanupAccess(
+    access: CleanupAccess,
+    launcher: ActivityResultLauncher<Intent>,
+  ) {
+
+    try {
+      if (access == CleanupAccess.ALL_FILES && Build.VERSION.SDK_INT >= 30) {
+        val action = Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION
+        try {
+          launcher.launch(Intent(action, "package:$packageName".toUri()))
+        } catch (_: ActivityNotFoundException) {
+          // Some devices only expose the list of apps with special access.
+          launcher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+        }
+      } else {
+        launcher.launch(OpenDocumentTree().createIntent(this, downloadsPickerStart()))
+      }
+    } catch (_: ActivityNotFoundException) {
+      model.cleanupAccessUnavailable()
+    } catch (_: SecurityException) {
+      model.cleanupAccessUnavailable()
     }
   }
 

@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## [2.0.1] - Draft
+
+### Improved
+
+- Save directly in `Download/` by default on Android 10 and newer without requiring cleanup permissions. Keep custom folder choices and leave existing files in `Download/Snap Copy/`. Select the old folder through **Browse folders** to use it again.
+- Check files saved by any app directly in Downloads. **Deduplicate** requests All files access on Android 11 and newer, asks for folder access on Android 10 and reuses existing grants for custom folders. If access is denied, explain that the scan did not run.
+- Use the same full-width rows in Save location, Deduplicate and App colors. Tap **Continue** to apply a selection or **Cancel** to discard it. Review the duplicate count and size before confirming deletion with a single warning that it can’t be undone.
+
+### Fixed
+
+- Fix Secure Share failing before checking the key in optimized Android builds. Show separate messages for a key mismatch, an expired or unavailable link, an invalid response, a connection problem or a device that cannot start Secure Share.
+
+### Technical Changes
+
+- Preserve the JNA constructor used to register libsodium and check for it in the optimized APK before signing. Test a four-character key from the dialog against a Web-compatible transfer.
+- Cover default saves, files from other apps, permission changes and dialog choices in regression tests. Update the privacy policy and release guidance for All files access.
+- Set the Android version to 2.0.1 (version code 13) and rebuild the signed GitHub APK and SHA-256 checksum.
+
+## [2.0.0] - Draft
+
 ### Added
 
 - Open a Secure Share link or scan its QR code. Enter the encryption key and tap **Continue** to preview or download files. Your key stays on this device. Tap **Lock** to close the secure gallery.

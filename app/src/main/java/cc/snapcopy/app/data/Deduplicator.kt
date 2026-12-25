@@ -41,7 +41,6 @@ internal data class Duplicate(val keep: SavedFile, val remove: SavedFile, val ha
 
 class DuplicatePlan internal constructor(
   val destination: Destination,
-  val order: DeleteOrder,
   internal val duplicates: List<Duplicate>,
   val skipped: Int,
 ) {
@@ -79,7 +78,7 @@ class Deduplicator internal constructor(
     val duplicates = mutableListOf<Duplicate>()
     var checked = 0
     progress(checked, total)
-    if (total == 0) return@withContext DuplicatePlan(destination, order, duplicates, skipped)
+    if (total == 0) return@withContext DuplicatePlan(destination, duplicates, skipped)
 
     // Providers can report the same modification time for an entire batch.
     val byAge = compareBy(SavedFile::modified, SavedFile::name, SavedFile::uri)
@@ -115,7 +114,7 @@ class Deduplicator internal constructor(
         }
       }
     }
-    DuplicatePlan(destination, order, duplicates, skipped)
+    DuplicatePlan(destination, duplicates, skipped)
   }
 
   suspend fun delete(

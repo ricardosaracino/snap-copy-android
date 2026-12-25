@@ -10,12 +10,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import cc.snapcopy.app.data.CleanupAccess
 import cc.snapcopy.app.data.DeleteOrder
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.Duplicate
 import cc.snapcopy.app.data.DuplicatePlan
 import cc.snapcopy.app.data.SavedFile
 import cc.snapcopy.app.ui.DeduplicateDialog
+import cc.snapcopy.app.ui.SaveLocationDialog
 import cc.snapcopy.app.ui.SnapCopyTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -29,25 +31,89 @@ class DeduplicateDialogDeviceTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun duplicateChoicesMatchTheFolderRows() {
+        val showFolders = mutableStateOf(true)
+        compose.setContent {
+            SnapCopyTheme {
+                if (showFolders.value) {
+                    SaveLocationDialog(Destination.Downloads, {}, {}, {})
+                } else {
+                    DeduplicateDialog(Cleanup.Choose(Destination.Downloads), {}, {}, {}, {})
+                }
+            }
+        }
+
+        fun row(label: String) = compose.onNodeWithText(label).fetchSemanticsNode().boundsInRoot
+        fun labelStart(label: String) = compose.onNodeWithText(label, useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot.left
+
+        val folder = row("Downloads")
+        val start = labelStart("Downloads")
+        val gap = row("Browse folders").top - folder.bottom
+        compose.runOnIdle { showFolders.value = false }
+
+        val newest = row("Keep newest")
+        val oldest = row("Keep oldest")
+        assertEquals(folder.width, newest.width)
+        assertEquals(folder.width, oldest.width)
+        assertEquals(start, labelStart("Keep newest"))
+        assertEquals(start, labelStart("Keep oldest"))
+        assertTrue(oldest.top >= newest.bottom)
+        assertEquals(gap, oldest.top - newest.bottom)
+        compose.onNodeWithText("Review older copies for deletion").assertExists()
+        compose.onNodeWithText("Review newer copies for deletion").assertExists()
+    }
+
+    @Test
+    fun accessDialogExplainsTheScopeAndWaitsForConsent() {
+        val request = Cleanup.Access(Destination.Downloads, CleanupAccess.ALL_FILES)
+        val requests = mutableListOf<Cleanup.Access>()
+        var cancelled = false
+        compose.setContent {
+            SnapCopyTheme {
+                DeduplicateDialog(
+                    request,
+                    onScan = { error("Unexpected scan") },
+                    onDelete = { error("Unexpected delete") },
+                    onCancel = { cancelled = true },
+                    onAccess = { requests.add(it) },
+                )
+            }
+        }
+        compose.onNodeWithText("Check all files in Downloads?").assertIsDisplayed()
+        compose.onNodeWithText("across shared storage", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.runOnIdle {
+            assertTrue(cancelled)
+            assertTrue(requests.isEmpty())
+        }
+        compose.onNodeWithText("Open settings").performClick()
+        compose.runOnIdle { assertEquals(request, requests.single()) }
+    }
+
+    @Test
     fun deletingRequiresAnOrderAndASeparateConfirmation() {
-        val destination = Destination.DownloadRoot
+        val destination = Destination.Downloads
         val choice = Cleanup.Choose(destination)
         val dialog = mutableStateOf<Cleanup>(choice)
         val old = SavedFile("1", "a", 10, 1)
         val recent = SavedFile("2", "b", 10, 2)
+        val scans = mutableListOf<DeleteOrder>()
         var deletions = 0
         compose.setContent {
             SnapCopyTheme {
                 DeduplicateDialog(
                     cleanup = dialog.value,
+                    onAccess = { error("Unexpected folder request") },
                     onScan = { order ->
+                        scans += order
                         val pair = if (order == DeleteOrder.NEWEST_FIRST) {
                             Duplicate(old, recent, "hash")
                         } else {
                             Duplicate(recent, old, "hash")
                         }
                         dialog.value = Cleanup.Review(
-                            DuplicatePlan(destination, order, listOf(pair), 0),
+                            DuplicatePlan(destination, listOf(pair), 0),
                         )
                     },
                     onCancel = { dialog.value = choice },
@@ -61,22 +127,24 @@ class DeduplicateDialogDeviceTest {
 
         compose.onNodeWithText("Continue").assertIsNotEnabled()
         compose.onNodeWithText(
-            "Only files saved by Snap Copy will be checked. Subfolders are skipped. " +
-                "Files are compared by content and sorted by last modified."
+            "Check all files in this folder, including files saved by other apps.",
+            substring = true,
         ).assertExists()
-        val oldest = compose.onNodeWithText("Keep oldest").performScrollTo().performClick()
-        val newest = compose.onNodeWithText("Keep newest")
-        val left = newest.fetchSemanticsNode().boundsInRoot
-        val right = oldest.assertIsSelected().fetchSemanticsNode().boundsInRoot
-        assertEquals(left.top, right.top)
-        assertTrue(left.right <= right.left)
+        compose.onNodeWithText("Keep oldest").performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithText("Continue").performClick()
-        compose.onNodeWithText("Keep the oldest copy of each file.").assertExists()
+        compose.onNodeWithText("Keep the oldest copy of each file.").assertDoesNotExist()
+        compose.onNodeWithText("1 duplicate ·", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("This action can’t be undone.").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(DeleteOrder.NEWEST_FIRST, scans.single()) }
         compose.onNodeWithText("Cancel").performClick()
-        newest.performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText("Keep newest").performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithText("Continue").performClick()
-        compose.onNodeWithText("Keep the newest copy of each file.").assertExists()
-        compose.runOnIdle { assertEquals(0, deletions) }
+        compose.onNodeWithText("Keep the newest copy of each file.").assertDoesNotExist()
+        compose.onNodeWithText("This action can’t be undone.").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(DeleteOrder.OLDEST_FIRST, scans.last())
+            assertEquals(0, deletions)
+        }
         compose.onNodeWithText("Delete").performClick()
         compose.onNodeWithText("1 file deleted.").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, deletions) }
@@ -89,7 +157,7 @@ class DeduplicateDialogDeviceTest {
         val result = mutableStateOf(Cleanup.Result("No duplicates found", 0))
         compose.setContent {
             SnapCopyTheme {
-                DeduplicateDialog(result.value, onScan = {}, onDelete = {}, onCancel = {})
+                DeduplicateDialog(result.value, onScan = {}, onDelete = {}, onCancel = {}, onAccess = {})
             }
         }
         compose.onNodeWithText("No duplicates found").assertIsDisplayed()

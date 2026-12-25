@@ -16,6 +16,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import cc.snapcopy.app.data.InvalidSecureData
 import cc.snapcopy.app.data.SecureKeys
 import cc.snapcopy.app.data.SecureManifest
+import cc.snapcopy.app.data.TransferKeyMismatch
 import cc.snapcopy.app.data.TransferRequests
 import cc.snapcopy.app.data.encodeTransferKey
 import cc.snapcopy.app.data.originalSize
@@ -39,22 +40,23 @@ class SecureShareDeviceTest {
     // The web client's secure-crypto.spec.ts and manifest.ts use the same fixed v2 vector.
     private val id = "00000000-0000-4000-8000-000000000001"
     private val slug = "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLIyUgTT5AzfxUo55ridBc7A3POpsEoIBPjx1QWZ6KW38"
-    private val manifest = SecureManifest(JSONObject("""
+    private fun manifest(wrapped: String) = SecureManifest(JSONObject("""
         {
             "version":2,
             "kdf":{"algorithm":"Argon2id","iterations":2,"memoryMiB":64},
             "salt":"CAgICAgICAgICAgICAgICA",
             "nonce":"CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJ",
-            "wrappedTransferKey":"BWv69VQUnOmGa3ZGn3Uff4O-tWMJ91Xdmk8rA0uPNmN-Y0E72FVupmNeh0yXWHsw"
+            "wrappedTransferKey":"$wrapped"
         }
     """.trimIndent()))
 
     @Test
     fun webNamesFilesAndPreviewsAuthenticateInTheirOwnContexts() {
+        val manifest = manifest("BWv69VQUnOmGa3ZGn3Uff4O-tWMJ91Xdmk8rA0uPNmN-Y0E72FVupmNeh0yXWHsw")
         val secret = requireNotNull(encodeTransferKey("fixture words for cafe\u0301"))
         val wrong = requireNotNull(encodeTransferKey("wrong key"))
         val failure = runCatching { SecureKeys.open(id, wrong, manifest) }
-        assertTrue(failure.exceptionOrNull() is InvalidSecureData)
+        assertTrue(failure.exceptionOrNull() is TransferKeyMismatch)
         assertTrue(wrong.all { it == 0.toByte() })
 
         SecureKeys.open(id, secret, manifest).use { keys ->
@@ -81,6 +83,30 @@ class SecureShareDeviceTest {
             file[file.lastIndex]++
             assertTrue(runCatching { read(file) }.exceptionOrNull() is InvalidSecureData)
         }
+    }
+
+    @Test
+    fun fourCharacterKeyFromTheDialogUnlocksAWebTransfer() {
+        // A separate libsodium-wrappers-sumo v2 fixture with a four-character key.
+        val manifest = manifest("VKDFpVd51YNWZoP5VsDjtFpA4ls3uA9Aqh9hsUfKrGjUV5Gz5xf4ClrepV-9w4eI")
+        val file = "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLIWp0nJ98AVKHarl1wYBMMs-M2KCMVanE"
+        var submitted: ByteArray? = null
+        compose.setContent {
+            SnapCopyTheme {
+                TransferKeyDialog(
+                    KeyPrompt(),
+                    onUnlock = { submitted = encodeTransferKey(it) },
+                    onCancel = {},
+                )
+            }
+        }
+        compose.onNode(hasSetTextAction()).performTextInput("asdf")
+        compose.onNodeWithText("Continue").performClick().assertIsNotEnabled()
+        val secret = compose.runOnIdle { requireNotNull(submitted) }
+        SecureKeys.open(id, secret, manifest).use { keys ->
+            assertEquals("test.txt", keys.filename(file))
+        }
+        assertTrue(secret.all { it == 0.toByte() })
     }
 
     @Test

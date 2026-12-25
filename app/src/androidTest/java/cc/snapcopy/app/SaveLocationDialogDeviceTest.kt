@@ -6,6 +6,8 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -17,6 +19,7 @@ import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.ui.SaveLocationDialog
 import cc.snapcopy.app.ui.SnapCopyTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -42,25 +45,39 @@ class SaveLocationDialogDeviceTest {
 
     @Test
     @SdkSuppress(minSdkVersion = 29)
-    fun downloadsReplacesTheDefaultAndAppearsOnlyOnce() {
-        val current = mutableStateOf<Destination>(Destination.Downloads)
+    fun returningToDownloadsReplacesTheCustomFolderAndAppearsOnlyOnce() {
+        val tree = DocumentsContract.buildTreeDocumentUri(
+            "com.android.externalstorage.documents", "primary:Pictures/Trip",
+        )
+        val folder = Destination.Folder(tree.toString())
+        val current = mutableStateOf<Destination>(folder)
         var dismissals = 0
         compose.setContent {
             SnapCopyTheme {
                 SaveLocationDialog(
                     current = current.value,
                     onDismiss = { dismissals++ },
-                    onDownloads = { current.value = Destination.DownloadRoot },
+                    onDownloads = { current.value = Destination.Downloads },
                     onBrowse = { error("Unexpected picker") },
                 )
             }
         }
-        assertActive("Snap Copy", "Downloads", "Browse folders")
+        assertActive("Trip", "Downloads", "Browse folders")
+        val proceed = compose.onNodeWithText("Continue").assertIsNotEnabled()
+        compose.onNodeWithText("Downloads").performClick().assertIsSelected()
+        proceed.assertIsEnabled()
+        compose.runOnIdle {
+            assertEquals(folder, current.value)
+            assertEquals(0, dismissals)
+        }
+        compose.onNodeWithText("Trip").performClick().assertIsSelected()
+        proceed.assertIsNotEnabled()
         compose.onNodeWithText("Downloads").performClick()
+        proceed.performClick()
         assertActive("Downloads", "Browse folders")
         compose.onNodeWithText("Snap Copy").assertDoesNotExist()
-        compose.onNodeWithText("Downloads").performClick()
-        compose.runOnIdle { assertEquals(2, dismissals) }
+        proceed.assertIsNotEnabled()
+        compose.runOnIdle { assertEquals(1, dismissals) }
     }
 
     @Test
@@ -84,7 +101,32 @@ class SaveLocationDialogDeviceTest {
         compose.onNodeWithText("Snap Copy").assertDoesNotExist()
         if (Build.VERSION.SDK_INT >= 29) assertActive("Trip + Café", "Downloads")
         else compose.onNodeWithText("Downloads").assertDoesNotExist()
-        compose.onNodeWithText("Browse folders").performClick()
+        compose.onNodeWithText("Browse folders").performClick().assertIsSelected()
+        compose.runOnIdle { assertFalse(browsed) }
+        compose.onNodeWithText("Continue").assertIsEnabled().performClick()
         compose.runOnIdle { assertTrue(browsed) }
+    }
+
+    @Test
+    fun cancelDiscardsThePendingFolder() {
+        val open = mutableStateOf(true)
+        compose.setContent {
+            SnapCopyTheme {
+                if (open.value) {
+                    SaveLocationDialog(
+                        current = Destination.Downloads,
+                        onDismiss = { open.value = false },
+                        onDownloads = { error("Unexpected change to Downloads") },
+                        onBrowse = { error("Unexpected picker") },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Browse folders").performClick().assertIsSelected()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Save location").assertDoesNotExist()
+        compose.runOnIdle { open.value = true }
+        assertActive("Downloads", "Browse folders")
+        compose.onNodeWithText("Continue").assertIsNotEnabled()
     }
 }

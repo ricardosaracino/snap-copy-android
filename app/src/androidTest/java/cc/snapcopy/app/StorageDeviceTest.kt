@@ -46,11 +46,17 @@ class StorageDeviceTest {
     private val context = instrumentation.targetContext
     private val resolver = context.contentResolver
     private val testId = "SnapCopyTest-" + UUID.randomUUID()
+    private val isolated = object : ContextWrapper(context) {
+        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+            super.getSharedPreferences("$testId-$name", mode)
+    }
 
     @Test
     fun mediaStoreCommitsOriginalsAndCleansIncompleteFiles() {
         assumeTrue(Build.VERSION.SDK_INT >= 29)
-        val storage = AndroidStorage(context)
+        val storage = AndroidStorage(isolated)
+        val destination = requireNotNull(storage.current)
+        assertEquals(Destination.Downloads, destination)
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         fun outputs(): Map<String, Uri> {
             val query = android.os.Bundle().apply {
@@ -80,7 +86,7 @@ class StorageDeviceTest {
         try {
             val name = "$testId-é.bin"
             storage.write(
-                Destination.Downloads,
+                destination,
                 name,
                 byteArrayOf(0, 1, -1).inputStream(),
                 3,
@@ -94,6 +100,12 @@ class StorageDeviceTest {
                 TransferRequests()
             ) {}
             assertEquals(2, outputs().size)
+            for (uri in outputs().values) {
+                resolver.query(uri, arrayOf(MediaStore.Downloads.RELATIVE_PATH), null, null, null)!!.use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals("Download/", it.getString(0))
+                }
+            }
             val contents = outputs().values.map {
                 resolver.openInputStream(it)!!.use(InputStream::readBytes).toList()
             }
@@ -152,10 +164,6 @@ class StorageDeviceTest {
     @Test
     fun systemPickerGrantPersistsAndRevocationIsDetected() = runBlocking {
         // Isolate this test's preference and files from the user's chosen directory.
-        val isolated = object : ContextWrapper(context) {
-            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
-                super.getSharedPreferences("$testId-$name", mode)
-        }
         val storage = AndroidStorage(isolated)
         val path = "/sdcard/Download/$testId"
         shell("mkdir -p $path")

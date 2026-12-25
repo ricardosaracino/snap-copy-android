@@ -6,6 +6,10 @@
 
 # JNA resolves native functions and secretstream structure fields by name.
 -keep class com.sun.jna.* { *; }
+# JNA creates this argument by reflection when registering sodium_pad and sodium_unpad.
+-keep class com.sun.jna.ptr.IntByReference {
+  public <init>();
+}
 -keep class com.goterl.lazysodium.Sodium { native <methods>; }
 -keep class com.goterl.lazysodium.interfaces.SecretStream$State { *; }
 

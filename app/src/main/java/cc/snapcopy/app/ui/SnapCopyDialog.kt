@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +19,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -28,7 +31,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 
@@ -39,16 +41,14 @@ internal fun SnapCopyDialog(
   onAction: () -> Unit,
   onCancel: (() -> Unit)? = null,
   enabled: Boolean = true,
-  destructive: Boolean = false,
   properties: DialogProperties = DialogProperties(),
   content: @Composable () -> Unit,
 ) {
 
-  val colors = MaterialTheme.colorScheme
   AlertDialog(
     onDismissRequest = onCancel ?: onAction,
     properties = properties,
-    containerColor = colors.surfaceContainerHigh,
+    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
     title = {
       Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
     },
@@ -66,33 +66,46 @@ internal fun SnapCopyDialog(
       { TextButton(onClick = it) { Text("Cancel") } }
     },
     confirmButton = {
-      TextButton(
-        onClick = onAction,
-        enabled = enabled,
-        colors = ButtonDefaults.textButtonColors(
-          contentColor = if (destructive) colors.error else colors.primary,
-        ),
-      ) {
-        Text(action)
-      }
+      TextButton(onClick = onAction, enabled = enabled) { Text(action) }
     },
   )
+}
+
+@Composable
+internal fun <T : Any> ChoiceDialog(
+  title: String,
+  current: T? = null,
+  onContinue: (T) -> Unit,
+  onCancel: () -> Unit,
+  content: @Composable (choice: T?, select: (T) -> Unit) -> Unit,
+) {
+
+  var choice by rememberSaveable(current) { mutableStateOf(current) }
+
+  SnapCopyDialog(
+    title = title,
+    action = "Continue",
+    onAction = { choice?.let(onContinue) },
+    onCancel = onCancel,
+    enabled = choice != current,
+  ) {
+    content(choice) { choice = it }
+  }
 }
 
 @Composable
 internal fun DialogOption(
   label: String,
   active: Boolean,
-  modifier: Modifier = Modifier,
-  description: String? = null,
-  icon: Int? = null,
+  description: String,
+  icon: Int,
   onClick: () -> Unit,
 ) {
 
   val colors = MaterialTheme.colorScheme
   Surface(
     onClick = onClick,
-    modifier = modifier.fillMaxWidth().semantics {
+    modifier = Modifier.fillMaxWidth().semantics {
       role = Role.Button
       selected = active
     },
@@ -106,27 +119,18 @@ internal fun DialogOption(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      if (icon != null) {
-        Icon(
-          painterResource(icon),
-          contentDescription = null,
-          tint = if (active) colors.primary else colors.onSurfaceVariant,
-        )
-      }
+      Icon(
+        painterResource(icon),
+        contentDescription = null,
+        tint = if (active) colors.primary else colors.onSurfaceVariant,
+      )
       Column(Modifier.weight(1f)) {
+        Text(label, style = MaterialTheme.typography.titleSmall)
         Text(
-          label,
-          Modifier.fillMaxWidth(),
-          style = MaterialTheme.typography.titleSmall,
-          textAlign = if (description == null) TextAlign.Center else TextAlign.Start,
+          description,
+          style = MaterialTheme.typography.bodySmall,
+          color = colors.onSurfaceVariant,
         )
-        if (description != null) {
-          Text(
-            description,
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-          )
-        }
       }
     }
   }

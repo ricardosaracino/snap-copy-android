@@ -18,17 +18,21 @@ Snap Copy saves original files from [snapcopy.cc](https://snapcopy.cc/) to your 
 ## Architecture
 
 [MainActivity](app/src/main/java/cc/snapcopy/app/MainActivity.kt) opens transfer links from Android or the QR scanner.
-[GalleryViewModel](app/src/main/java/cc/snapcopy/app/GalleryViewModel.kt) manages file selection, downloads and retries.
+[GalleryViewModel](app/src/main/java/cc/snapcopy/app/GalleryViewModel.kt) manages file selection, downloads, retries and duplicate cleanup.
 Both modes use [TransferApi](app/src/main/java/cc/snapcopy/app/data/TransferApi.kt). Dashed arrows show the Secure Share path.
+
+[AndroidStorage](app/src/main/java/cc/snapcopy/app/data/AndroidStorage.kt) saves new files in Downloads through MediaStore or writes to a folder selected in Android. For cleanup, MainActivity opens Android settings or the folder picker when needed. [AndroidDuplicateStorage](app/src/main/java/cc/snapcopy/app/data/AndroidDuplicateStorage.kt) reads the granted folder or lists Downloads directly with All files access.
 
 ```mermaid
 flowchart TD
   link[Verified app link] --> activity[MainActivity]
   scanner[QrCameraActivity] -->|Scanned link| activity
   activity -->|Open transfer| gallery[GalleryViewModel]
+  activity <-->|Request cleanup access| access[Android settings or folder picker]
   screen[SnapCopyScreen] <-->|Actions and state| gallery
   gallery -->|List and download| transfer[TransferApi]
-  gallery -->|Choose folder| storage[AndroidStorage]
+  gallery -->|Choose folder and check access| storage[AndroidStorage]
+  storage -->|Save in Downloads| media[MediaStore.Downloads]
   gallery -->|Find and remove duplicates| cleanup[Deduplicator]
   transfer -->|Standard Share| standard[StandardApi]
   transfer -.->|Secure Share| secure[SecureApi]
@@ -37,36 +41,45 @@ flowchart TD
   secure -.->|/api/v2/secure| backend
   secure -.->|Decrypt on device| keys[SecureKeys]
   cleanup --> local[AndroidDuplicateStorage]
+  local -->|All files access| downloads[Download directory]
+  local -->|Folder grant| documents[DocumentsContract]
+  storage -->|Save in chosen folder| documents
 ```
 
 ## Receiving files
 
 1. Open the transfer link on your phone, or tap **Scan** in Snap Copy and allow camera access to scan the QR code.
 2. For Secure Share, enter the key the sender gave you separately and tap **Continue**. All files start selected. Tap a tile to exclude it or select it again.
-3. Tap **Folder** to check or change the save location, then tap **Download**. A **Saved** badge marks each completed file. The **ignored** count shows how many files you left unselected. Snap Copy remembers your choice and highlights the active folder.
+3. Tap **Folder** to check the save location. To change it, select an option and tap **Continue**. Then tap **Download**. A **Saved** badge marks each completed file. The **ignored** count shows how many files you left unselected. Snap Copy remembers your choice and highlights the active folder.
 
 Tap **Lock** to close a secure gallery and require the key again. If the app process restarts, re-enter the key. Saved files are ordinary decrypted copies and remain available after you lock the transfer.
 
 <p align="center">
   <a href="docs/screenshots/transfer-key.png"><img src="docs/screenshots/transfer-key.png" width="32%" alt="Secure Share prompt with an empty transfer key field"></a>
   <a href="docs/screenshots/transfer-gallery.png"><img src="docs/screenshots/transfer-gallery.png" width="32%" alt="Unlocked gallery with three of eight files selected and Lock in the top right"></a>
-  <a href="docs/screenshots/deduplicate.png"><img src="docs/screenshots/deduplicate.png" width="32%" alt="Deduplicate dialog showing the save folder and options to keep the oldest or newest copy"></a>
+  <a href="docs/screenshots/deduplicate.png"><img src="docs/screenshots/deduplicate.png" width="32%" alt="Deduplicate dialog with Keep newest selected and Continue enabled"></a>
 </p>
 
 **Scan**, **Folder** and **Deduplicate** are available before you open a transfer. **Download** appears only when a transfer contains files. Closing the scanner leaves your current transfer unchanged.
 
-Tap the palette icon in the top right to open **App colors**. **Snap Copy** uses fuchsia on charcoal. **System** follows light or dark mode and uses your device’s colors on Android 12 and newer. Snap Copy remembers your choice.
+Tap the palette icon in the top right to open **App colors**. **Snap Copy** uses fuchsia on charcoal. **System** follows light or dark mode and uses your device’s colors on Android 12 and newer. Select a theme and tap **Continue** to save it.
 
-| Android version      | Default save location                     | Change the location                                                                                                                                                                                          |
-|----------------------|-------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Android 10 and newer | `Download/Snap Copy/`                     | Choose **Downloads** for `Download/` or **Browse folders** for another directory. Once you switch, the **Snap Copy** shortcut disappears. To return, use **Browse folders** to select `Download/Snap Copy/`. |
-| Android 8 and 9      | Choose a directory on the first download. | Tap **Folder** to choose a directory. Once you’ve chosen one, tap **Folder → Browse folders** to change it.                                                                                                  |
+| Android version      | Default save location                     | Change the location                                                                                          |
+|----------------------|-------------------------------------------|--------------------------------------------------------------------------------------------------------------|
+| Android 10 and newer | `Download/`                               | Choose **Browse folders** for another directory. Choose **Downloads** to return to `Download/`.                |
+| Android 8 and 9      | Choose a directory on the first download. | Tap **Folder** to choose a directory. To change it later, select **Browse folders** and tap **Continue**.     |
+
+Saving new files in Downloads needs no storage permission. Snap Copy keeps any folder you selected through **Browse folders**. Files saved under the previous default stay in `Download/Snap Copy/`. To use that folder again, choose it through **Browse folders**.
 
 If the folder provider leaves out information needed to save files safely, choose another folder and retry.
 
 Tap **Deduplicate** to find identical files in the save folder, even if their names differ. Choose **Keep newest** or **Keep oldest**. Snap Copy uses the last modified date, then the filename and file identifier to break ties. Tap **Continue** to scan. Review the count and total size before tapping **Delete**. The results show how many files were deleted or skipped. Cancelling stops further deletions. Snap Copy can’t restore files it has already deleted.
 
-Each scan reads the folder again. The built-in Downloads locations check only files saved by Snap Copy. To include copies made by other apps, put the files together in a subfolder and select it with **Folder → Browse folders**. Subfolders and files without size or modification details are skipped. Snap Copy rechecks each pair before deletion.
+Each scan checks files saved by any app directly in the selected folder. Snap Copy skips subfolders, incomplete files and files that lack size, modification or deletion information. It rechecks each pair before deletion.
+
+- **Downloads on Android 11 and newer** — Choose **Downloads** in Snap Copy. Android disables **Use this folder** for the top-level `Download/` directory in its [folder picker](https://developer.android.com/training/data-storage/shared/documents-files#access-restrictions). Tap **Deduplicate → Open settings**, allow **All files access** and return to Snap Copy. Declining stops the scan.
+- **Downloads on Android 10** — Allow access to `Download/` in the folder picker when prompted.
+- **A folder selected with Browse folders** — Deduplicate uses the existing folder permission.
 
 The bundled QR scanner works offline and accepts only Snap Copy transfer links. Loading a transfer and downloading files require a connection. If loading fails, reconnect and tap **Retry** or scan the same code again.
 
@@ -149,6 +162,8 @@ See the [GitHub release guide](docs/github-releases.md) for signing, testing and
 [![Snap Copy for Android transferring photos to a phone](docs/github/snap-copy-android-github-1280x640.png)](docs/github/snap-copy-android-github-1280x640.png)
 
 ## Play release and verified links
+
+This build declares `MANAGE_EXTERNAL_STORAGE` for duplicate cleanup in Downloads. Before submitting to Google Play, review the [All files access policy](https://support.google.com/googleplay/android-developer/answer/10467955), confirm eligibility and obtain approval through the Permissions Declaration Form. A build with this permission requires approval even when users can decline access.
 
 1. Set the release version and increment `versionCode` for each Play upload. Run `.\gradlew.bat :app:bundleRelease` to build the optimized bundle at `app/build/outputs/bundle/release/app-release.aab`.
 2. Use Android Studio’s **Generate Signed App Bundle or APK → Android App Bundle** with your upload key for a Play submission. Keep the keystore and its credentials outside the repository. The command-line release build produces an unsigned bundle. Use the [512 × 512 icon](store/play-icon.png), [1024 × 500 feature graphic](store/play-feature.png) and [phone screenshots](store/phone-screenshots/) for the Play listing. The [alternative icon backgrounds](docs/store-icons/) are for comparison. [Play App Signing](https://developer.android.com/studio/publish/app-signing)
