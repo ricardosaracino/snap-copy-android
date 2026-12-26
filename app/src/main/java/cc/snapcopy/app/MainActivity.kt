@@ -40,17 +40,20 @@ import cc.snapcopy.app.data.TransferLink
 import cc.snapcopy.app.data.downloadsPickerStart
 import cc.snapcopy.app.data.transferLink
 import cc.snapcopy.app.ui.DeduplicateDialog
+import cc.snapcopy.app.ui.PrivacyDialog
 import cc.snapcopy.app.ui.SaveLocationDialog
 import cc.snapcopy.app.ui.SnapCopyScreen
 import cc.snapcopy.app.ui.SnapCopyTheme
 import cc.snapcopy.app.ui.ThemeDialog
 import cc.snapcopy.app.ui.TransferKeyDialog
+import cc.snapcopy.app.ui.clearGalleryOnOpen
 import cc.snapcopy.app.ui.useSystemColors
 
 private enum class GalleryDialog {
 
-  COLORS,
+  THEME,
   FOLDER,
+  PRIVACY,
 }
 
 class MainActivity : ComponentActivity() {
@@ -89,7 +92,7 @@ class MainActivity : ComponentActivity() {
     if (model.state.value.id == null) {
       val restored = savedInstanceState?.getString("transferId")
 
-      if (restored != null) {
+      if (restored != null && !clearGalleryOnOpen) {
         model.open(TransferLink(restored, savedInstanceState.getBoolean("secureTransfer")))
       } else if (savedInstanceState == null) {
         handle(intent)
@@ -176,7 +179,8 @@ class MainActivity : ComponentActivity() {
             }
           },
           onDeduplicate = model::deduplicate,
-          onColors = { dialog = GalleryDialog.COLORS },
+          onTheme = { dialog = GalleryDialog.THEME },
+          onPrivacy = { dialog = GalleryDialog.PRIVACY },
           onRelock = model::relock,
           onScan = {
 
@@ -209,7 +213,7 @@ class MainActivity : ComponentActivity() {
           )
         }
 
-        if (dialog == GalleryDialog.COLORS && !needsKey) {
+        if (dialog == GalleryDialog.THEME && !needsKey) {
           ThemeDialog(
             systemColors = systemColors,
             onSelect = {
@@ -231,6 +235,17 @@ class MainActivity : ComponentActivity() {
               onBrowse = model::folder,
             )
           }
+        }
+
+        if (dialog == GalleryDialog.PRIVACY && !needsKey) {
+          PrivacyDialog(
+            clearGallery = clearGalleryOnOpen,
+            onSelect = {
+              clearGalleryOnOpen = it
+              dialog = null
+            },
+            onDismiss = { dialog = null },
+          )
         }
       }
     }
@@ -291,15 +306,17 @@ class MainActivity : ComponentActivity() {
 
     // The scanner, folder picker and access settings are part of the current transfer.
     if (!isChangingConfigurations && !openingChildActivity) {
-      model.onBackground()
+      model.onBackground(clearGallery = clearGalleryOnOpen)
     }
     super.onStop()
   }
 
   override fun onSaveInstanceState(outState: Bundle) {
 
-    outState.putString("transferId", model.state.value.id)
-    outState.putBoolean("secureTransfer", model.state.value.secure)
+    if (!clearGalleryOnOpen) {
+      outState.putString("transferId", model.state.value.id)
+      outState.putBoolean("secureTransfer", model.state.value.secure)
+    }
 
     super.onSaveInstanceState(outState)
   }
@@ -315,7 +332,8 @@ class MainActivity : ComponentActivity() {
 
   private fun handle(intent: Intent) {
 
-    if (intent.action == Intent.ACTION_VIEW) {
+    val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (intent.action == Intent.ACTION_VIEW && !(fromHistory && clearGalleryOnOpen)) {
       transferLink(intent.dataString)?.let(model::open)
     }
   }

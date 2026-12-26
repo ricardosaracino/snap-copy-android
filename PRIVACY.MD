@@ -1,12 +1,12 @@
 # Snap Copy for Android Privacy Policy
 
-Last updated December 25, 2026
+Last updated December 26, 2026
 
 Snap Copy for Android, developed by Ricardo Saracino, lets you receive files from [Snap Copy](https://snapcopy.cc/) without an account.
 
 ## What the service receives
 
-The app uses HTTPS to fetch the file list and load previews as you browse. When you tap **Download**, it requests the selected files. The service receives your IP address, the transfer ID and the IDs of the files you request. Returning to the app or pulling down in the gallery can refresh the list.
+The app uses HTTPS to fetch the file list and load previews as you browse. When you tap **Download**, it requests the selected files. The service receives your IP address, the transfer ID and the IDs of the files you request. Resuming a transfer or pulling down in the gallery can refresh the list.
 
 ### Standard Share
 
@@ -18,11 +18,15 @@ You need the transfer key as well as the link or QR code. Share them separately.
 
 The service can see encrypted filenames, the sizes of encrypted files and expiry times. Your device decrypts filenames and previews for display and decrypts selected files as you download them.
 
-The unlocked session stays in memory. Snap Copy hides the secure gallery when you go Home or switch apps and asks for the key again when you return. An active download can keep using the session until it finishes or you cancel it. Opening the scanner, folder picker or access settings from Snap Copy keeps the session open.
+The unlocked session stays in memory. Snap Copy hides the secure gallery when you go Home or switch apps. You need the key again to reopen the transfer. An active download can keep using the session until it finishes or you cancel it. Opening the scanner, folder picker or access settings from Snap Copy keeps the session open.
 
-To lock the gallery immediately, tap **Lock** after **Scan** in the bottom bar. Opening **App colors** keeps the gallery unlocked. If you leave the app while entering a key, the field is empty when you return. The session also ends when you change transfers, the transfer expires or Android restarts the app process.
+To lock the gallery immediately, tap **Lock** at the left end of the bottom bar. Changing the theme keeps the gallery unlocked. Snap Copy discards partially entered keys when you leave the app. The session also ends when you change transfers, the transfer expires or Android restarts the app process.
 
 ## Screen privacy
+
+**Options (⋮) → Privacy → Clear gallery on opening** is enabled by default. When you go Home or switch apps, Snap Copy clears the current gallery so you return to the home screen. Downloads in progress can finish first with the gallery hidden. Clearing the gallery leaves saved files and the original transfer in place.
+
+Choose **Resume last gallery** to return to the current transfer when available. With this option, Snap Copy includes the transfer ID and sharing mode in Android’s saved screen state. Secure transfers still require a key. Snap Copy stores your privacy and theme preferences on your device.
 
 On Android 13 and newer, Snap Copy asks Android to hide the transfer screen in [Recent apps](https://developer.android.com/reference/android/app/Activity#setRecentsScreenshotEnabled(boolean)). You can still take screenshots of an open Standard Share gallery.
 
@@ -36,14 +40,14 @@ When you allow camera access and open the scanner, Google ML Kit reads QR codes 
 
 ## Previews and downloads
 
-- Android may retain the transfer ID and sharing mode to restore your screen. Snap Copy can reuse Standard Share previews in memory. Secure Share previews are decrypted in memory for display. The app disables disk caching for both types of preview.
-- On Android 10 and newer, Snap Copy saves new files in Downloads by default without asking for storage access. On Android 8 and 9, you choose a folder first. Tap **Folder** to change the location. Snap Copy remembers your choice, keeps permission to read and write in a folder you select and checks existing filenames to avoid overwriting files. When you switch folders, Snap Copy asks Android to release the previous folder grant. Clearing app storage resets the preference.
+- Snap Copy can reuse Standard Share previews in memory. Secure Share previews are decrypted in memory for display. The app disables disk caching for both types of preview.
+- On Android 10 and newer, Snap Copy saves new files in Downloads by default without asking for storage access. On Android 8 and 9, you choose a folder first. Open **Options (⋮) → Save location** to change the location. Snap Copy remembers your choice, keeps permission to read and write in a folder you select and checks existing filenames to avoid overwriting files. When you switch folders, Snap Copy asks Android to release the previous folder grant. Clearing app storage resets the preference.
 - **Secure Share downloads are decrypted copies.** Anyone with access to the folder may be able to read them. Downloads remain after locking or expiry. Use your file manager to delete them.
 - If you choose a cloud folder, its provider may receive decrypted files and sync changes, including deletions, across devices. Its privacy and retention policies apply.
 
 ## Duplicate cleanup
 
-**Deduplicate** checks files saved by any app directly in the current save folder. It skips subfolders. If the folder provider syncs files, reading them may download copies from that provider.
+**Dedup** checks files saved by any app directly in the current save folder. It skips subfolders. If the folder provider syncs files, reading them may download copies from that provider.
 
 On Android 11 and newer, checking Downloads requires **All files access**. Android gives apps with this permission broad access to read, change and delete files across shared storage. Snap Copy uses it only to check and remove duplicates directly in Downloads. You can decline and still download files. Switching folders does not revoke All files access. You can turn it off in Android settings.
 

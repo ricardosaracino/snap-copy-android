@@ -9,16 +9,18 @@ Snap Copy saves original files from [snapcopy.cc](https://snapcopy.cc/) to your 
 
 ## Screenshots
 
+The bottom bar keeps the same button spacing on the home screen, in a Standard Share gallery and in an unlocked Secure Share gallery.
+
 <p align="center">
-  <a href="docs/screenshots/home.png"><img src="docs/screenshots/home.png" width="32%" alt="Snap Copy home screen with the Scan button in the bottom right"></a>
-  <a href="docs/screenshots/before-download.jpg"><img src="docs/screenshots/before-download.jpg" width="32%" alt="Three of six photos selected for download"></a>
-  <a href="docs/screenshots/after-download.jpg"><img src="docs/screenshots/after-download.jpg" width="32%" alt="Gallery showing three photos saved, three ignored and no failures"></a>
+  <a href="docs/screenshots/home.png"><img src="docs/screenshots/home.png" width="32%" alt="Home screen with Dedup and Scan centered together"></a>
+  <a href="docs/screenshots/before-download.jpg"><img src="docs/screenshots/before-download.jpg" width="32%" alt="Standard Share with three photos selected and Download to the right of Dedup and Scan"></a>
+  <a href="docs/screenshots/transfer-gallery.png"><img src="docs/screenshots/transfer-gallery.png" width="32%" alt="Unlocked Secure Share with Lock, Dedup, Scan and Download in the bottom bar"></a>
 </p>
 
 ## Architecture
 
 [MainActivity](app/src/main/java/cc/snapcopy/app/MainActivity.kt) opens transfer links from Android or the QR scanner.
-[GalleryViewModel](app/src/main/java/cc/snapcopy/app/GalleryViewModel.kt) manages downloads, retries and duplicate cleanup. [GalleryState](app/src/main/java/cc/snapcopy/app/GalleryState.kt) tracks the files, selections, save results and key prompt. When the gallery goes into the background, MainActivity tells GalleryViewModel to lock Secure Share.
+[GalleryViewModel](app/src/main/java/cc/snapcopy/app/GalleryViewModel.kt) manages downloads, retries and duplicate cleanup. [GalleryState](app/src/main/java/cc/snapcopy/app/GalleryState.kt) tracks the files, selections, save results and key prompt. When you leave the app, MainActivity passes the saved privacy preference to GalleryViewModel. By default it clears the gallery. If you choose to resume, it keeps the transfer and locks Secure Share.
 Both modes use [TransferApi](app/src/main/java/cc/snapcopy/app/data/TransferApi.kt). Dashed arrows show the Secure Share path.
 
 [AndroidStorage](app/src/main/java/cc/snapcopy/app/data/AndroidStorage.kt) saves new files in Downloads through MediaStore or writes to a folder selected in Android. For cleanup, MainActivity opens Android settings or the folder picker when needed. [AndroidDuplicateStorage](app/src/main/java/cc/snapcopy/app/data/AndroidDuplicateStorage.kt) reads the granted folder or lists Downloads directly with All files access.
@@ -28,7 +30,7 @@ flowchart TD
   link[Verified app link] --> activity[MainActivity]
   scanner[QrCameraActivity] -->|Scanned link| activity
   activity -->|Open transfer| gallery[GalleryViewModel]
-  activity -.->|Lock secure gallery when leaving| gallery
+  activity -->|Apply privacy preference on leaving| gallery
   activity <-->|Request cleanup access| access[Android settings or folder picker]
   screen[SnapCopyScreen] -->|User actions| gallery
   gallery --> state[GalleryState]
@@ -53,46 +55,62 @@ flowchart TD
 
 1. Open the transfer link on your phone, or tap **Scan** in Snap Copy and allow camera access to scan the QR code.
 2. For Secure Share, enter the key the sender gave you separately and tap **Continue**. All files start selected. Tap a tile to exclude it or select it again.
-3. Tap **Folder** to check the save location. To change it, select an option and tap **Continue**. Then tap **Download**. A **Saved** badge marks each completed file. The **ignored** count shows how many files you left unselected. Snap Copy remembers your choice and highlights the active folder.
+3. Open **Options (⋮) → Save location** to check where files will go. To change it, select an option and tap **Continue**. Then tap **Download**. A **Saved** badge marks each completed file. The **ignored** count shows how many files you left unselected. Snap Copy remembers your choice and highlights the active folder.
 
-In an unlocked secure gallery, tap **Lock** after **Scan** in the bottom bar to require the key again. Snap Copy also asks for the key when you return after switching apps or going Home. An active download can finish with the gallery hidden. Saved files are ordinary decrypted copies and remain available after you lock the transfer.
+In an unlocked secure gallery, tap **Lock** at the left end of the bottom bar to require the key again. An active download can finish with the gallery hidden. Saved files are ordinary decrypted copies and remain available after you lock the transfer.
 
-Changing colors, rotating the phone or returning from the scanner, folder picker or access settings keeps an unexpired session open.
+Changing the theme, rotating the phone or returning from the scanner, folder picker or access settings keeps an unexpired session open.
 
 <p align="center">
   <a href="docs/screenshots/transfer-key.png"><img src="docs/screenshots/transfer-key.png" width="32%" alt="Secure Share prompt with an empty transfer key field"></a>
-  <a href="docs/screenshots/transfer-gallery.png"><img src="docs/screenshots/transfer-gallery.png" width="32%" alt="Unlocked gallery with three files selected and Lock after Scan in the bottom bar"></a>
+  <a href="docs/screenshots/after-download.jpg"><img src="docs/screenshots/after-download.jpg" width="32%" alt="Gallery showing three photos saved, three ignored and no failures"></a>
   <a href="docs/screenshots/deduplicate.png"><img src="docs/screenshots/deduplicate.png" width="32%" alt="Deduplicate files dialog with Continue disabled until you choose Keep newest or Keep oldest"></a>
 </p>
 
-**Scan**, **Folder** and **Deduplicate** are available before you open a transfer. **Download** appears only when a transfer contains files. Closing the scanner leaves your current transfer unchanged.
+The bottom bar expands to show **Download** on the right when a transfer contains files. It shrinks back to **Dedup** and **Scan** when you return home. The scrollbar uses your theme’s accent color and fades when you stop scrolling. Closing the scanner leaves your current transfer unchanged.
 
-Tap the palette icon in the top right to open **App colors**. **Snap Copy** uses fuchsia on charcoal. **System** follows light or dark mode and uses your device’s colors on Android 12 and newer. Select a theme and tap **Continue** to save it.
+### Options
+
+Tap **⋮** in the top right of the home screen or gallery. Choose a setting and tap **Continue** to apply it or **Cancel** to discard your changes.
+
+- **Theme** — **Snap Copy** uses fuchsia on charcoal. **System** follows light or dark mode and uses your device’s colors on Android 12 and newer.
+- **Save location** — Check or change the folder used for downloads and duplicate cleanup.
+- **Privacy** — **Clear gallery on opening** is on by default. After you go Home or switch apps, Snap Copy returns to the home screen. Your downloaded files stay in place. Choose **Resume last gallery** to return to the current transfer when available. Secure transfers still require the key again.
+
+<p align="center">
+  <a href="docs/screenshots/theme.png"><img src="docs/screenshots/theme.png" width="32%" alt="Theme with Snap Copy selected and System available"></a>
+  <a href="docs/screenshots/save-location.png"><img src="docs/screenshots/save-location.png" width="32%" alt="Save location with Downloads selected and an option to browse folders"></a>
+  <a href="docs/screenshots/privacy.png"><img src="docs/screenshots/privacy.png" width="32%" alt="Privacy with Clear gallery on opening selected and Resume last gallery available"></a>
+</p>
+
+### Save location and duplicate cleanup
 
 | Android version      | Default save location                     | Change the location                                                                                          |
 |----------------------|-------------------------------------------|--------------------------------------------------------------------------------------------------------------|
 | Android 10 and newer | `Download/`                               | Choose **Browse folders** for another directory. Choose **Downloads** to return to `Download/`.                |
-| Android 8 and 9      | Choose a directory on the first download. | Tap **Folder** to choose a directory. To change it later, select **Browse folders** and tap **Continue**.     |
+| Android 8 and 9      | Choose a directory on the first download. | Open **Save location**. To change folders later, select **Browse folders** and tap **Continue**.             |
 
 Saving new files in Downloads needs no storage permission. Snap Copy keeps any folder you selected through **Browse folders**. Files saved under the previous default stay in `Download/Snap Copy/`. To use that folder again, choose it through **Browse folders**.
 
 For a custom folder, Snap Copy reads existing names once per batch. If a name is taken, it tries numbered copies such as `photo (1).jpg` and remembers where to continue for the next file. If the folder provider leaves out information needed to save files safely, choose another folder and retry.
 
-Tap **Deduplicate** to find identical files in the save folder, even if their names differ. Snap Copy keeps one dialog open throughout cleanup. If Android needs permission, grant access and return to the dialog.
+Tap **Dedup** to find identical files in the save folder, even if their names differ. Snap Copy keeps one dialog open throughout cleanup. If Android needs permission, grant access and return to the dialog.
 
 Choose **Keep newest** or **Keep oldest**. Snap Copy uses the last modified date, then the filename and file identifier to break ties. Tap **Continue** to scan. Review the count and total size before tapping **Delete**. The dialog then shows deletion progress and how many files were deleted or skipped. If the scan finds no duplicates, it goes straight to the result. Cancelling stops further deletions. Snap Copy can’t restore files it has already deleted.
 
 Each scan checks files saved by any app directly in the selected folder. Snap Copy skips subfolders, incomplete files and files that lack size, modification or deletion information. It rechecks each pair before deletion.
 
-- **Downloads on Android 11 and newer** — Choose **Downloads** in Snap Copy. Android disables **Use this folder** for the top-level `Download/` directory in its [folder picker](https://developer.android.com/training/data-storage/shared/documents-files#access-restrictions). Tap **Deduplicate → Open settings**, allow **All files access** and return to Snap Copy. Declining stops the scan.
+- **Downloads on Android 11 and newer** — Choose **Downloads** in Snap Copy. Android disables **Use this folder** for the top-level `Download/` directory in its [folder picker](https://developer.android.com/training/data-storage/shared/documents-files#access-restrictions). Tap **Dedup → Open settings**, allow **All files access** and return to Snap Copy. Declining stops the scan.
 - **Downloads on Android 10** — Allow access to `Download/` in the folder picker when prompted.
-- **A folder selected with Browse folders** — Deduplicate uses the existing folder permission.
+- **A folder selected with Browse folders** — Snap Copy uses the existing folder permission.
 
 The bundled QR scanner works offline and accepts only Snap Copy transfer links. Loading a transfer and downloading files require a connection. If loading fails, reconnect and tap **Retry** or scan the same code again.
 
-Pull down on the header to refresh the transfer and retry missing previews without losing your place. At the top of the gallery, you can also pull down on the file grid. **Files refreshed** appears briefly near the top of the screen when the refresh succeeds. If it fails, tap **Retry** in the gallery.
+### Refreshing and downloading files
 
-Standard Share also refreshes when you return to the app. A refresh keeps selections and download results for unchanged files. Within an unlocked Secure Share gallery, pulling down reuses loaded previews for unchanged files and retries failed previews. A file with a new size or expiry time starts selected again. Downloads skip files that expire before their turn.
+Pull down on the header to refresh the transfer and retry missing previews without losing your place. At the top of the gallery, you can also pull down on the file grid. An Android toast shows **Files refreshed** or an error. If the refresh fails, tap **Retry** in the gallery.
+
+With **Resume last gallery** enabled, Standard Share also refreshes when you return to the app. A refresh keeps selections and download results for unchanged files. Within an unlocked Secure Share gallery, pulling down reuses loaded previews for unchanged files and retries failed previews. A file with a new size or expiry time starts selected again. Downloads skip files that expire before their turn.
 
 The header shows the first image with a working preview in the transfer’s original order, even when the first file is a document. If the transfer is empty or all previews are unavailable, the header shows the bundled Snap Copy artwork. Wide photos fill a row and narrower photos share the available width. Every tile displays its filename. A file can still be saved if its preview is unavailable.
 
@@ -129,18 +147,19 @@ To install the debug APK or run the device tests, connect an unlocked test devic
 The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Both lint reports are under `app/build/reports/`. To run the IDE inspections, use **Code → Inspect Code** in the synced Android Studio project.
 
 - JVM tests cover transfer links, key entry, selection, refreshes, progress, cancellation and retries. MockWebServer exercises file lists, secure manifests and streamed downloads. Robolectric checks Android 8 behavior and providers that return extra, reordered or missing folder metadata.
-- Device tests cover QR scanning, app links, gallery layout, rotation, screen dimming, launcher icons, storage and duplicate confirmation. Secure Share tests use local samples and check the color controls, manual locking, returning from the folder picker, clearing typed keys and cancelling preview requests.
+- Device tests cover QR scanning, app links, gallery layout, Options, privacy preferences, rotation, screen dimming, launcher icons, storage and duplicate confirmation. Secure Share tests use local samples and check theme changes, manual locking, returning from the folder picker, clearing typed keys and cancelling preview requests.
 - [Test the signed APK](docs/github-releases.md#verify-the-release-apk) to check scanning, secure downloads and duplicate cleanup after release optimization. Use the six [sample photos](app/src/debug/res/drawable-nodpi/) to compare downloaded files with the originals.
 
-The six [debug previews](app/src/debug/java/cc/snapcopy/app/ui/TransferGalleryPreview.kt) use bundled sample photos and an empty key field. To regenerate the screenshots without accessing a real transfer, run the Android CLI from the repository root in PowerShell.
+The [debug previews](app/src/debug/java/cc/snapcopy/app/ui/TransferGalleryPreview.kt) use bundled sample photos, an empty key field and the default settings. To regenerate the screenshots without accessing a real transfer, run the Android CLI from the repository root in PowerShell.
 
 ```powershell
-$previews = 'Home', 'SelectFiles', 'DownloadComplete', 'TransferKey', 'TransferGallery', 'Deduplicate'
+$previews = 'Home', 'SelectFiles', 'TransferGallery', 'TransferKey', 'DownloadComplete', 'Deduplicate',
+  'Theme', 'SaveLocation', 'Privacy'
 $targets = $previews | ForEach-Object { "--fqn=cc.snapcopy.app.ui.TransferGalleryPreviewKt.${_}Preview" }
 android preview render :app @targets --output=build/readme-screenshots
 ```
 
-Keep the PNGs for the home screen, key prompt, secure gallery and duplicate cleanup. Export **Select files** and **Download complete** as JPEGs and keep the [README](docs/screenshots/) and [Google Play](store/phone-screenshots/) copies identical.
+Export **Select files** and **Download complete** as JPEGs and keep the [README](docs/screenshots/) and [Google Play](store/phone-screenshots/) copies identical. Keep the other previews as PNGs.
 
 For dependency reviews, run `.\gradlew.bat :app:dependencies --configuration releaseRuntimeClasspath` to see what ships in the app. Use `debugUnitTestRuntimeClasspath` and `debugAndroidTestRuntimeClasspath` for the test suites. Run `.\gradlew.bat :buildEnvironment` to see the build plugins and the patched libraries pinned in the root build script.
 

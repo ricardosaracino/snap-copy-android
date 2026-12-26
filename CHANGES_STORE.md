@@ -2,8 +2,20 @@
 
 ## Unreleased
 
+## [2.0.4] - Draft
+
 <en-US>
-- Check for duplicates, review the count and size, and follow progress in one dialog. Files are deleted only after you tap Delete.
+- The bottom bar resizes to keep buttons centered and evenly spaced, with Lock on the left in secure galleries and Download on the right.
+- Back, Options, the scanner and the bottom bar share a translucent background. The scrollbar matches your theme.
+</en-US>
+
+## [2.0.3] - Draft
+
+<en-US>
+- Tap Dedup in the bottom bar to scan for duplicates and review their count and size in one dialog. Files are deleted only after you tap Delete.
+- Find Theme, Save location and Privacy in the three-dot menu.
+- Snap Copy now opens on the home screen by default. Saved files stay on your device. To reopen a transfer, choose Resume last gallery in Privacy. Secure transfers still need a key.
+- See a brief message after a refresh or when you scan an invalid QR code.
 </en-US>
 
 ## [2.0.2] - Draft

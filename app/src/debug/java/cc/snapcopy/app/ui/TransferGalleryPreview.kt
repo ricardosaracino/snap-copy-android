@@ -81,6 +81,30 @@ private fun DeduplicatePreview() {
   PreviewScreen(GalleryState(cleanup = Cleanup.Choose(Destination.Downloads)))
 }
 
+@Preview(name = "Theme", device = phone)
+@Composable
+private fun ThemePreview() {
+  PreviewScreen(GalleryState()) {
+    ThemeDialog(systemColors = false, onSelect = {}, onDismiss = {})
+  }
+}
+
+@Preview(name = "Save location", device = phone)
+@Composable
+private fun SaveLocationPreview() {
+  PreviewScreen(GalleryState()) {
+    SaveLocationDialog(Destination.Downloads, onDismiss = {}, onDownloads = {}, onBrowse = {})
+  }
+}
+
+@Preview(name = "Privacy", device = phone)
+@Composable
+private fun PrivacyPreview() {
+  PreviewScreen(GalleryState()) {
+    PrivacyDialog(clearGallery = true, onSelect = {}, onDismiss = {})
+  }
+}
+
 @Composable
 private fun photoTransfer(): GalleryState {
 
@@ -120,7 +144,7 @@ private fun samplePhotos(): List<TransferFile> {
 
 @OptIn(ExperimentalCoilApi::class)
 @Composable
-private fun PreviewScreen(state: GalleryState) {
+private fun PreviewScreen(state: GalleryState, dialog: @Composable () -> Unit = {}) {
 
   val resources = LocalResources.current
 
@@ -171,6 +195,7 @@ private fun PreviewScreen(state: GalleryState) {
       state.cleanup?.let {
         DeduplicateDialog(it, onScan = {}, onDelete = {}, onCancel = {}, onAccess = {})
       }
+      dialog()
     }
   }
 }

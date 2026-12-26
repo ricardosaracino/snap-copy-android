@@ -22,20 +22,49 @@ Run the applicable checks below before handing back changes. Work from the repos
   in the final response what changed and that it needs manual review. If you cannot update it,
   report what still needs to change and why.
 
-## UI consistency
+## UI Consistency
+
+- Follow the existing design system and visual conventions.
+- Reference similar screens and components before implementing changes.
+- Reuse existing components, styles, utilities, and design tokens.
+- Maintain consistent colors, typography, spacing, sizing, alignment, borders, corner radii, shadows, and icons.
+- Follow established layout, formatting, and interaction patterns.
+- Preserve responsive behaviour, accessibility, and interactive states.
+- Avoid hardcoded values, arbitrary styling, and unnecessary overrides.
+- Do not introduce new visual conventions or redesign unrelated elements unless explicitly requested.
+- Verify visual consistency and check for regressions before completing changes.
+
+### Android-specific guidelines
 
 - Reuse `SnapCopyTheme`, `MaterialTheme` color roles and existing typography styles. Do not invent
   font sizes or copy colors from mockups. Check the default palette and system light and dark modes.
 - Use `SnapCopyDialog` for dialogs, `DialogOption` for choices and `ProgressDialog` for ongoing work.
   Keep titles, body text, spacing, actions and input behavior consistent across screens.
-- Reuse the existing control and match its layout and behavior. Do not create a new button style
-  or input pattern when the app already has one for the same task.
-- Use the shared `ChoiceDialog` for Save location, Deduplicate, App colors and similar choices.
+- Before adding or changing a control, find the existing implementation and its other callers.
+  Share the component, including its interaction, enabled states and accessibility behavior.
+  If matching controls need a change, update their shared implementation and check every caller.
+- Use `HeaderBackButton` for the gallery and scanner. Back and Options share `HeaderIconButton`
+  for their shape, size, insets and theme colors. Keep both gallery controls aligned and enable
+  or disable them together, including while the scanner opens.
+- Keep Theme, Save location and Privacy in the top-right `GalleryOptions` menu. Use the same
+  menu labels as the dialog titles.
+- Use `FloatingControlSurface` for the header buttons and centered bottom bar. Give visible
+  actions equal widths in this order — Lock, Dedup, Scan, Download. Show Lock only for unlocked
+  secure transfers and keep Retry failed in the Download position. Use the theme’s primary
+  color for the gallery scrollbar.
+- Use the shared `ChoiceDialog` for Save location, Theme, Privacy and similar choices.
   Follow Save location’s layout with stacked, full-width `DialogOption` rows, a leading icon,
   a left-aligned label and supporting text. Keep the shared spacing, selection tint, outline
   and accessibility semantics.
+- For multi-step flows such as Deduplicate, keep one `SnapCopyDialog` open. Use `DialogPage`,
+  `choicePage` and `progressPage` to change the contents and actions in place.
 - In these dialogs, tapping a row only changes the pending selection. Keep Cancel and Continue
   together. Continue applies the choice, Cancel discards it and Delete requires separate confirmation.
+- Use `rememberToast()` for brief messages across screens. It passes the theme’s primary text
+  color to Android’s native toast. Android controls the final appearance. Keep actions such as
+  Retry in the screen itself. Avoid parallel snackbars and custom toast overlays.
+- Use `MaterialTheme.colorScheme.primary` for scanner instructions and feedback. Pair it with
+  a themed surface so text stays legible in light and dark modes.
 - Compare matching controls on screen and test their layout and interaction before handing back UI
   changes.
 

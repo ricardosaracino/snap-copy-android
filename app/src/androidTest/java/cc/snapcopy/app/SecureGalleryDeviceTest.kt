@@ -29,7 +29,9 @@ import cc.snapcopy.app.data.TransferFile
 import cc.snapcopy.app.data.TransferLink
 import cc.snapcopy.app.data.TransferRequests
 import cc.snapcopy.app.data.Transfers
+import cc.snapcopy.app.ui.clearGalleryOnOpen
 import cc.snapcopy.app.ui.useSystemColors
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -47,9 +49,18 @@ class SecureGalleryDeviceTest {
     private lateinit var model: GalleryViewModel
     private var closed = false
 
+    private var originalPrivacy = true
+
+    @After
+    fun resetPrivacy() {
+        compose.activity.applicationContext.clearGalleryOnOpen = originalPrivacy
+    }
+
     @Before
     fun useLocalTransfer() {
         val context = compose.activity.applicationContext
+        originalPrivacy = context.clearGalleryOnOpen
+        context.clearGalleryOnOpen = true
         val storage = AndroidStorage(context)
         val api = StandardApi(storage)
         fun session() = object : SecureTransfers, Transfers by api {
@@ -79,25 +90,25 @@ class SecureGalleryDeviceTest {
     }
 
     @Test
-    fun appColorsKeepsItsPositionAndDoesNotLockASecureGallery() {
+    fun openingThemeFromOptionsDoesNotLockASecureGallery() {
         val context = compose.activity.applicationContext
         val original = context.useSystemColors
         try {
-            val palette = compose.onNodeWithContentDescription("App colors")
-            val position = palette.fetchSemanticsNode().boundsInRoot.center
+            val options = compose.onNodeWithContentDescription("Options")
+            val position = options.fetchSemanticsNode().boundsInRoot.center
             val lock = compose.onNodeWithText("Lock")
             lock.assertDoesNotExist()
             unlock()
-            assertEquals(position, palette.fetchSemanticsNode().boundsInRoot.center)
+            assertEquals(position, options.fetchSemanticsNode().boundsInRoot.center)
             val file = compose.onNodeWithContentDescription("private.txt")
             file.assertIsDisplayed().performClick().assertIsOff()
 
-            palette.performTouchInput { click() }
-            compose.onNodeWithText("App colors").assertIsDisplayed()
+            options.performTouchInput { click() }
+            compose.onNodeWithText("Theme").assertIsDisplayed().performClick()
             compose.onNodeWithText("Cancel").performClick()
             compose.onRoot().performTouchInput { click(position) }
             compose.onNodeWithText("Unlock files").assertDoesNotExist()
-            compose.onNodeWithText("App colors").assertIsDisplayed()
+            compose.onNodeWithText("Theme").assertIsDisplayed().performClick()
             val option = if (original) "Snap Copy" else "System"
             compose.onNode(hasText(option) and hasAnyAncestor(isDialog())).performClick()
             compose.onNodeWithText("Continue").performClick()
@@ -108,10 +119,10 @@ class SecureGalleryDeviceTest {
                 assertEquals(!original, context.useSystemColors)
             }
 
-            val scan = compose.onNodeWithText("Scan").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val dedup = compose.onNodeWithText("Dedup").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val button = lock.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            assertTrue(button.left >= scan.right)
-            assertEquals(scan.center.y, button.center.y, 1f)
+            assertTrue(button.right <= dedup.left)
+            assertEquals(dedup.center.y, button.center.y, 1f)
             lock.performTouchInput { click() }
             compose.onNodeWithText("Unlock files").assertIsDisplayed()
             lock.assertDoesNotExist()
@@ -122,7 +133,28 @@ class SecureGalleryDeviceTest {
     }
 
     @Test
+    fun privateReopenStartsAtHomeAndANewSecureLinkRequiresAKey() {
+        unlock()
+        val scenario = compose.activityRule.scenario
+        scenario.recreate()
+        compose.onNodeWithContentDescription("private.txt").assertIsDisplayed()
+        scenario.moveToState(Lifecycle.State.CREATED)
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.onNodeWithContentDescription("private.txt").assertDoesNotExist()
+        compose.onNodeWithText("Unlock files").assertDoesNotExist()
+        compose.onNodeWithText("Scan a Snap Copy QR code to open a transfer.").assertIsDisplayed()
+        compose.runOnIdle {
+            assertTrue(closed)
+            assertEquals(GalleryState(), model.state.value)
+            model.open(TransferLink("share", secure = true))
+        }
+        compose.onNodeWithText("Unlock files").assertIsDisplayed()
+        compose.onNodeWithText("Continue").assertIsNotEnabled()
+    }
+
+    @Test
     fun reopeningLocksTheGalleryAndClearsUnsubmittedKeysButRotationKeepsTheSession() {
+        compose.activity.applicationContext.clearGalleryOnOpen = false
         val scenario = compose.activityRule.scenario
         fun reopen() {
             scenario.moveToState(Lifecycle.State.CREATED)
@@ -137,8 +169,8 @@ class SecureGalleryDeviceTest {
         compose.onNodeWithContentDescription("private.txt").assertIsDisplayed()
         compose.runOnIdle { assertFalse(closed) }
 
-        compose.onNodeWithContentDescription("App colors").performClick()
-        compose.onNodeWithText("App colors").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Options").performClick()
+        compose.onNodeWithText("Theme").assertIsDisplayed().performClick()
         reopen()
         compose.runOnIdle { assertTrue(closed) }
         compose.onNode(hasSetTextAction()).performTextInput("partial")
@@ -146,7 +178,7 @@ class SecureGalleryDeviceTest {
         reopen()
         compose.onNodeWithText("Show").assertIsDisplayed()
         unlock()
-        compose.onNodeWithText("App colors").assertDoesNotExist()
+        compose.onNodeWithText("Theme").assertDoesNotExist()
     }
 
     @Test

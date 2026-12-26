@@ -22,6 +22,7 @@ import cc.snapcopy.app.data.TransferLink
 import cc.snapcopy.app.data.TransferRequests
 import cc.snapcopy.app.data.Transfers
 import cc.snapcopy.app.ui.Fuchsia
+import cc.snapcopy.app.ui.clearGalleryOnOpen
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -60,6 +61,29 @@ class LifecycleDeviceTest {
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
             instrumentation.waitForIdleSync()
+        }
+    }
+
+    @Test
+    fun openingFromHistoryDoesNotReplayTheOriginalLinkWhenClearingIsEnabled() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val original = context.clearGalleryOnOpen
+        val history = Intent(
+            Intent.ACTION_VIEW,
+            "https://snapcopy.cc/secure/download/00000000-0000-4000-8000-000000000001".toUri(),
+            context,
+            MainActivity::class.java,
+        ).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        try {
+            context.clearGalleryOnOpen = true
+            ActivityScenario.launch<MainActivity>(history).use { scenario ->
+                scenario.onActivity {
+                    val state = ViewModelProvider(it)[GalleryViewModel::class.java].state.value
+                    assertEquals(GalleryState(), state)
+                }
+            }
+        } finally {
+            context.clearGalleryOnOpen = original
         }
     }
 

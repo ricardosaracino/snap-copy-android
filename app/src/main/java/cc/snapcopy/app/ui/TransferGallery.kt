@@ -1,8 +1,5 @@
 package cc.snapcopy.app.ui
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,12 +28,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.nonInteractiveScrollbar
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -68,12 +66,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -81,6 +77,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import cc.snapcopy.app.R
 import cc.snapcopy.app.SaveResult
@@ -99,16 +96,15 @@ internal fun TransferGallery(
   results: Map<String, SaveResult>,
   locked: Boolean,
   counts: String,
-  onBack: () -> Unit,
   onToggle: (String) -> Unit,
   onFailure: (String) -> Unit,
   refreshing: Boolean,
   listRevision: Int,
-  showRefreshConfirmation: Boolean,
   onRefresh: () -> Unit,
 ) {
 
   val refreshState = rememberPullToRefreshState()
+  val gridState = rememberLazyGridState()
 
   val aspects = remember { mutableStateMapOf<TransferFile, Float>() }
 
@@ -230,17 +226,28 @@ internal fun TransferGallery(
         file = cover,
         sharedPreview = coverPreview,
         counts = counts,
-        locked = locked,
         collapseFraction = { collapse },
-        onBack = onBack,
         onAspect = onAspect,
       )
 
+      val scrollbar = gridState.scrollIndicatorState?.let { indicator ->
+        Modifier.nonInteractiveScrollbar(
+          state = indicator,
+          orientation = Orientation.Vertical,
+          thumbColor = MaterialTheme.colorScheme.primary,
+          thickness = 3.dp,
+          crossAxisTrackInset = 3.dp,
+          mainAxisTrackInset = safeBottom + 4.dp,
+        )
+      } ?: Modifier
+
       LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
+        state = gridState,
         modifier = Modifier
           .fillMaxSize()
           .nestedScroll(scroll)
+          .then(scrollbar)
           .testTag("gallery"),
         contentPadding = PaddingValues(bottom = safeBottom + 80.dp),
         horizontalArrangement = Arrangement.spacedBy(seam),
@@ -283,35 +290,6 @@ internal fun TransferGallery(
             sharedPreview = if (file == cover) coverPreview else null,
           )
         }
-      }
-    }
-
-    AnimatedVisibility(
-      visible = showRefreshConfirmation,
-      modifier = Modifier.align(Alignment.TopCenter),
-      enter = fadeIn(),
-      exit = fadeOut(),
-    ) {
-      // Keep the toast at the pull location even if the grid moves while the request runs.
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(expanded),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          "Files refreshed",
-          modifier = Modifier
-            .semantics { liveRegion = LiveRegionMode.Polite }
-            .background(
-              MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .94f),
-              CircleShape,
-            )
-            .padding(horizontal = 24.dp, vertical = 6.dp),
-          color = MaterialTheme.colorScheme.onSurface,
-          fontSize = 14.sp,
-          fontWeight = FontWeight.Medium,
-        )
       }
     }
 
@@ -417,11 +395,9 @@ internal fun TransferCover(
   modifier: Modifier = Modifier,
   file: TransferFile? = null,
   counts: String? = null,
-  locked: Boolean = false,
   collapsedHeight: Dp = height,
   collapseFraction: () -> Float = { 0f },
   sharedPreview: State<ByteArray?>? = null,
-  onBack: (() -> Unit)? = null,
   onAspect: (TransferFile, Float) -> Unit = { _, _ -> },
 ) {
 
@@ -470,31 +446,15 @@ internal fun TransferCover(
     }
     Box(Modifier.fillMaxSize().background(shade))
 
-    if (onBack != null) {
-      IconButton(
-        onClick = onBack,
-        enabled = !locked,
-        modifier =
-          Modifier
-            .align(Alignment.TopStart)
-            .windowInsetsPadding(
-              WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Start),
-            )
-            .padding(start = 6.dp, top = 2.dp),
-      ) {
-
-        Icon(painterResource(R.drawable.ic_back), "Back", tint = Color.White)
-      }
-    }
-
     if (counts != null) {
+      val collapsedInset = HeaderButtonInset + HeaderButtonSize + 8.dp
       Column(
         Modifier
           .align(Alignment.BottomStart)
           .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
           .padding(
-            start = 18.dp + (42.dp * collapse),
-            end = 12.dp,
+            start = lerp(18.dp, collapsedInset, collapse),
+            end = lerp(HeaderButtonInset, collapsedInset, collapse),
             bottom = 14.dp - (5.dp * collapse),
           ),
       ) {
@@ -509,7 +469,14 @@ internal fun TransferCover(
         )
 
         if (file != null) {
-          Text(counts, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Normal)
+          Text(
+            counts,
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Normal,
+            maxLines = if (collapse == 1f) 1 else Int.MAX_VALUE,
+            overflow = TextOverflow.Ellipsis,
+          )
         }
       }
     }

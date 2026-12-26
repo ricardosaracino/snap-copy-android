@@ -63,6 +63,7 @@ data class GalleryState(
   val selected: Set<String> = emptySet(),
   val results: Map<String, SaveResult> = emptyMap(),
   val preparing: Boolean = false,
+  val clearAfterSave: Boolean = false,
   val launchPicker: Boolean = false,
   val progress: BatchProgress? = null,
   val cleanup: Cleanup? = null,
@@ -74,6 +75,9 @@ data class GalleryState(
 
   val locked
     get() = preparing || (progress != null) || (cleanup != null)
+
+  val galleryHidden
+    get() = keyPrompt != null || clearAfterSave
 
   val hasFailures
     get() = results.values.any { it is SaveResult.Failed }

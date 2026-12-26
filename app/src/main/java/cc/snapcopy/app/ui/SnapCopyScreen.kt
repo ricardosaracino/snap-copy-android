@@ -1,14 +1,15 @@
 package cc.snapcopy.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -17,20 +18,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,7 +40,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -54,9 +49,7 @@ import cc.snapcopy.app.BatchProgress
 import cc.snapcopy.app.GalleryState
 import cc.snapcopy.app.R
 import cc.snapcopy.app.SaveResult
-import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.milliseconds
 
 @Composable
 fun SnapCopyScreen(
@@ -71,25 +64,25 @@ fun SnapCopyScreen(
   onFailure: (String) -> Unit,
   scanBusy: Boolean = false,
   onDeduplicate: () -> Unit = {},
-  onColors: () -> Unit = {},
+  onTheme: () -> Unit = {},
+  onPrivacy: () -> Unit = {},
   onRelock: () -> Unit = {},
+  showToast: (String) -> Unit = rememberToast(),
   onDismissNotice: () -> Unit,
 ) {
 
   BackHandler(enabled = state.locked) {}
 
   val showGallery =
-    state.id != null && state.keyPrompt == null && !state.loading && state.listError == null
+    state.id != null && !state.galleryHidden && !state.loading && state.listError == null
   val available = !state.locked && !scanBusy
 
   val saved = remember(state.results) { state.results.values.count { it == SaveResult.Saved } }
 
   val failed = state.results.size - saved
 
-  val refreshMessages = remember(state.id, state.secure) { SnackbarHostState() }
-
   // Only pulls and explicit retries request a confirmation. Foreground reloads stay quiet.
-  var requestedRevision by rememberSaveable(state.id, state.secure, state.keyPrompt != null) {
+  var requestedRevision by rememberSaveable(state.id, state.secure, state.galleryHidden) {
     mutableStateOf<Int?>(null)
   }
 
@@ -100,28 +93,14 @@ fun SnapCopyScreen(
     }
   }
 
-  val confirmed = requestedRevision == state.listRevision
-  val accessibility = LocalAccessibilityManager.current
-
-  LaunchedEffect(confirmed, state.listRevision) {
-    if (confirmed) {
-      val timeout = accessibility?.calculateRecommendedTimeoutMillis(2_000L, containsText = true)
-      delay((timeout ?: 2_000L).milliseconds)
+  LaunchedEffect(state.id, state.refreshError, state.listRevision) {
+    val error = state.refreshError
+    if (error != null) {
       requestedRevision = null
-    }
-  }
-
-  LaunchedEffect(state.refreshError, refreshMessages) {
-
-    val message = state.refreshError ?: return@LaunchedEffect
-    requestedRevision = null
-
-    if (refreshMessages.showSnackbar(
-        message,
-        actionLabel = "Retry",
-      ) == SnackbarResult.ActionPerformed
-    ) {
-      requestRefresh()
+      showToast(error)
+    } else if (requestedRevision == state.listRevision) {
+      requestedRevision = null
+      showToast("Files refreshed")
     }
   }
 
@@ -132,7 +111,7 @@ fun SnapCopyScreen(
   ) {
 
     // Restore the scroll position when the splash gives way to the same transfer.
-    val galleryState = key(state.id, state.secure, state.keyPrompt != null) {
+    val galleryState = key(state.id, state.secure, state.galleryHidden) {
       rememberSaveableStateHolder()
     }
 
@@ -153,12 +132,10 @@ fun SnapCopyScreen(
           state.results,
           state.locked,
           counts,
-          onBack,
           onToggle,
           onFailure,
           refreshing = state.refreshing,
           listRevision = state.listRevision,
-          showRefreshConfirmation = confirmed && !state.refreshing && !state.locked,
           onRefresh = requestRefresh,
         )
       }
@@ -166,79 +143,77 @@ fun SnapCopyScreen(
       TransferStatus(loading = state.loading, error = state.listError, onRetry = onRetryList)
     }
 
-    if (state.keyPrompt == null) {
-      Surface(
-        modifier = Modifier
-          .align(Alignment.TopEnd)
-          .windowInsetsPadding(
-            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End),
-          )
-          .padding(end = 12.dp, top = 4.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .94f),
-        contentColor = MaterialTheme.colorScheme.primary,
-        shape = CircleShape,
-      ) {
-        IconButton(onClick = onColors, enabled = available) {
-          Icon(painterResource(R.drawable.ic_palette), contentDescription = "App colors")
-        }
+    if (!state.galleryHidden) {
+      if (showGallery) {
+        HeaderBackButton(onClick = onBack, enabled = available)
       }
+      GalleryOptions(
+        enabled = available,
+        folderEnabled = !state.loading,
+        onTheme = onTheme,
+        onFolder = onFolder,
+        onPrivacy = onPrivacy,
+        modifier = Modifier.align(Alignment.TopEnd),
+      )
     }
 
-    Surface(
-      modifier =
-        Modifier
-          .align(Alignment.BottomEnd)
-          .windowInsetsPadding(
-            WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
-          )
-          .padding(end = 12.dp, bottom = 8.dp),
-      color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = .94f),
-      shape = CircleShape,
-    ) {
-
-      Row(
-        Modifier
-          .horizontalScroll(rememberScrollState(), reverseScrolling = true)
-          .padding(horizontal = 6.dp, vertical = 2.dp),
-      ) {
-
-        if (showGallery && state.files.isNotEmpty()) {
-          val retry = failed > 0
-          PillAction(
-            if (retry) R.drawable.ic_retry else R.drawable.ic_download,
-            if (retry) "Retry failed" else "Download",
-            available && !state.refreshing && (retry || state.selected.isNotEmpty()),
-          ) { onDownload(retry) }
-        }
-
-        PillAction(
-          R.drawable.ic_folder,
-          "Folder",
-          available && !state.loading,
-          onFolder,
-        )
-
-        PillAction(
-          R.drawable.ic_deduplicate,
-          "Deduplicate",
-          available && !state.loading && !state.refreshing,
-          onDeduplicate,
-        )
-
-        PillAction(R.drawable.ic_qr_code, "Scan", available, onScan)
-        if (state.secure && state.keyPrompt == null) {
-          PillAction(R.drawable.ic_lock, "Lock", available, onRelock)
-        }
-      }
-    }
-
-    SnackbarHost(
-      hostState = refreshMessages,
+    Column(
       modifier = Modifier
         .align(Alignment.BottomCenter)
-        .safeDrawingPadding()
-        .padding(bottom = 68.dp),
-    )
+        .windowInsetsPadding(
+          WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+        )
+        .padding(bottom = 8.dp)
+        .widthIn(max = 480.dp)
+        .fillMaxWidth(.8f),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+      if (showGallery && state.refreshError != null) {
+        FloatingControlSurface {
+          TextButton(onClick = requestRefresh, enabled = available && !state.refreshing) {
+            Text("Retry")
+          }
+        }
+      }
+
+      val showLock = state.secure && !state.galleryHidden
+      val showDownload = showGallery && state.files.isNotEmpty()
+      val actionCount = 2 + (if (showLock) 1 else 0) + (if (showDownload) 1 else 0)
+
+      FloatingControlSurface(Modifier.testTag("gallery-actions")) {
+        Row(
+          modifier = Modifier
+            .animateContentSize(alignment = Alignment.Center)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            // Keep the four-button spacing even when only Dedup and Scan are visible.
+            .fillMaxWidth(actionCount / 4f),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          if (showLock) {
+            PillAction(R.drawable.ic_lock, "Lock", available, onRelock)
+          }
+
+          PillAction(
+            R.drawable.ic_deduplicate,
+            "Dedup",
+            available && !state.loading && !state.refreshing,
+            onDeduplicate,
+          )
+
+          PillAction(R.drawable.ic_qr_code, "Scan", available, onScan)
+
+          if (showDownload) {
+            val retry = failed > 0
+            PillAction(
+              if (retry) R.drawable.ic_retry else R.drawable.ic_download,
+              if (retry) "Retry failed" else "Download",
+              available && !state.refreshing && (retry || state.selected.isNotEmpty()),
+            ) { onDownload(retry) }
+          }
+        }
+      }
+    }
 
     state.progress?.let { DownloadProgress(it, onCancel) }
 
@@ -312,19 +287,25 @@ private fun TransferStatus(loading: Boolean, error: String?, onRetry: () -> Unit
 }
 
 @Composable
-private fun PillAction(icon: Int, label: String, enabled: Boolean, action: () -> Unit) {
+private fun RowScope.PillAction(icon: Int, label: String, enabled: Boolean, action: () -> Unit) {
 
   TextButton(
     onClick = action,
+    modifier = Modifier.weight(1f),
     enabled = enabled,
-    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
+    contentPadding = PaddingValues(vertical = 3.dp),
   ) {
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
 
       Icon(painterResource(icon), null, Modifier.size(23.dp))
 
-      Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Normal)
+      Text(
+        label,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Normal,
+        textAlign = TextAlign.Center,
+      )
     }
   }
 }

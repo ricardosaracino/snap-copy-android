@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -231,6 +232,8 @@ class GalleryDeviceTest {
         waitForAspect(4f / 3)
     }
 
+    private val toasts = mutableListOf<String>()
+
     private fun showRefreshGallery(
         state: State<GalleryState>,
         onBack: () -> Unit = {},
@@ -247,6 +250,7 @@ class GalleryDeviceTest {
                     onScan = {},
                     onCancel = {},
                     onRetryList = onRefresh,
+                    showToast = { toasts.add(it) },
                     onFailure = {},
                 ) {}
             }
@@ -268,9 +272,41 @@ class GalleryDeviceTest {
         compose.runOnIdle { assertEquals(1, refreshes) }
         assertEquals(expandedTop.value, grid.getUnclippedBoundsInRoot().top.value, 1f)
         compose.onNodeWithText("This transfer is empty.", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Files refreshed").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(toasts.isEmpty()) }
         compose.runOnIdle { state.value = state.value.copy(listRevision = 1) }
-        compose.onNodeWithText("Files refreshed").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf("Files refreshed"), toasts) }
+    }
+
+    @Test
+    fun backAndOptionsStayAlignedAsTheCoverCollapses() {
+        val file = photo("header", 120, 90)
+        val screen = mutableStateOf(GalleryState(id = "photos", files = listOf(file)))
+        showRefreshGallery(screen) {}
+        val back = compose.onNodeWithContentDescription("Back")
+        val options = compose.onNodeWithContentDescription("Options")
+        val header = compose.onNodeWithTag("gallery-header")
+
+        val left = back.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val right = options.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val cover = header.fetchSemanticsNode().boundsInRoot
+        assertEquals(left.size, right.size)
+        assertEquals(left.center.y, right.center.y, 1f)
+        assertEquals(left.left - cover.left, cover.right - right.right, 1f)
+
+        compose.onNodeWithTag("gallery").performTouchInput { swipeUp() }
+        assertTrue(header.fetchSemanticsNode().boundsInRoot.height < cover.height)
+        assertEquals(left, back.fetchSemanticsNode().boundsInRoot)
+        assertEquals(right, options.fetchSemanticsNode().boundsInRoot)
+        val title = compose.onNodeWithText("Snap Copy").assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(title.boundsInRoot.left > left.right)
+        assertTrue(title.boundsInRoot.right < right.left)
+
+        compose.runOnIdle { screen.value = screen.value.copy(preparing = true) }
+        back.assertIsNotEnabled()
+        options.assertIsNotEnabled()
+        compose.runOnIdle { screen.value = GalleryState() }
+        back.assertDoesNotExist()
+        options.assertIsDisplayed()
     }
 
     @Test
@@ -284,31 +320,25 @@ class GalleryDeviceTest {
             state.value = state.value.copy(refreshing = true)
         }
 
-        val message = compose.onNodeWithText("Files refreshed")
-        message.assertDoesNotExist()
+        compose.runOnIdle { assertTrue(toasts.isEmpty()) }
         // A successful foreground reload has no corresponding user gesture.
         compose.runOnIdle { state.value = state.value.copy(listRevision = 1) }
-        message.assertDoesNotExist()
+        compose.runOnIdle { assertTrue(toasts.isEmpty()) }
 
         val header = compose.onNodeWithTag("gallery-header")
         header.performTouchInput { swipeDown(startY = centerY, endY = centerY + 220.dp.toPx()) }
         compose.runOnIdle { assertEquals(1, refreshes) }
-        message.assertDoesNotExist()
+        compose.runOnIdle { assertTrue(toasts.isEmpty()) }
         header.performTouchInput { swipeDown(startY = centerY, endY = centerY + 220.dp.toPx()) }
         compose.runOnIdle {
             assertEquals(1, refreshes)
             state.value = state.value.copy(refreshing = false, listRevision = 2)
         }
 
-        message.assertIsDisplayed()
-        val expected = header.fetchSemanticsNode().boundsInRoot.center
-        val actual = message.fetchSemanticsNode().boundsInRoot.center
-        assertEquals(expected.x, actual.x, 2f)
-        assertEquals(expected.y, actual.y, 2f)
+        compose.runOnIdle { assertEquals(listOf("Files refreshed"), toasts) }
         compose.onNodeWithContentDescription("Back").performTouchInput { click() }
         compose.runOnIdle { assertEquals(1, backs) }
-        compose.mainClock.advanceTimeBy(2_500)
-        message.assertDoesNotExist()
+        compose.runOnIdle { assertEquals(1, toasts.size) }
     }
 
     @Test
@@ -351,7 +381,7 @@ class GalleryDeviceTest {
                 listRevision = 1
             )
         }
-        compose.onNodeWithText("Files refreshed").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf("Files refreshed"), toasts) }
         assertPositionUnchanged()
     }
 
@@ -411,11 +441,13 @@ class GalleryDeviceTest {
         compose.onNodeWithTag("gallery-header").performTouchInput {
             swipeDown(startY = centerY, endY = centerY + 220.dp.toPx())
         }
-        compose.onNodeWithText("Offline").assertIsDisplayed()
-        compose.onNodeWithText("Files refreshed").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf("Offline"), toasts) }
         compose.onNodeWithText("Retry").performClick()
-        compose.onNodeWithText("Files refreshed").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(2, refreshes) }
+        compose.onNodeWithText("Retry").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(listOf("Offline", "Files refreshed"), toasts)
+            assertEquals(2, refreshes)
+        }
     }
 
     @Test

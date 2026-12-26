@@ -66,7 +66,7 @@ class GalleryViewModel(
   fun open(link: TransferLink) {
 
     val current = mutable.value
-    val changed = (current.id != link.id) || (current.secure != link.secure)
+    val changed = current.clearAfterSave || current.id != link.id || current.secure != link.secure
     if (current.locked) {
       deferredLink = if (changed || (current.listError != null)) link else null
       return
@@ -114,9 +114,22 @@ class GalleryViewModel(
     showKeyPrompt(current.id ?: return)
   }
 
-  fun onBackground() {
+  fun onBackground(clearGallery: Boolean) {
 
     val current = mutable.value
+    if (clearGallery) {
+      deferredLink = null
+      refreshAfterUnlock = false
+      if (current.progress != null || current.preparing) {
+        // The batch still needs its targets and session. Hide them until it finishes.
+        mutable.value = current.copy(clearAfterSave = true)
+      } else {
+        clearSession()
+        mutable.value = GalleryState(cleanup = current.cleanup)
+      }
+      return
+    }
+
     if (!current.secure) return
     val id = current.id ?: return
 
@@ -217,7 +230,7 @@ class GalleryViewModel(
   fun onForeground(showSplash: Boolean = true) {
 
     val current = mutable.value
-    if (current.keyPrompt != null) {
+    if (current.galleryHidden) {
       return
     }
     if (!current.locked && session?.deadline?.let { it <= now() } == true) {
@@ -450,7 +463,7 @@ class GalleryViewModel(
 
     val destination = folders.cleanupDestination
     if (destination == null) {
-      finished("Tap Folder to choose a save location before checking for duplicates.")
+      finished("Choose Options → Save location before checking for duplicates.")
       return
     }
 
@@ -761,8 +774,10 @@ class GalleryViewModel(
 
   private fun finished(message: String? = null) {
 
+    if (mutable.value.clearAfterSave) clearSession()
     mutable.update {
 
+      if (it.clearAfterSave) return@update GalleryState(notice = message)
       it.copy(
         preparing = false,
         launchPicker = false,

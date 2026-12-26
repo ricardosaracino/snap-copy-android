@@ -2,10 +2,38 @@
 
 ## Unreleased
 
+## [2.0.4] - Draft
+
 ### Improved
 
+- Resize the centered bottom bar as actions appear or disappear. Keep the same spacing with two, three or four buttons. Place **Lock** first for unlocked secure transfers, followed by **Dedup**, **Scan** and **Download**. Keep **Retry failed** in the download position.
+- Use the same translucent background for the bottom bar, **Back**, **Options** and scanner controls in all themes. Keep the gallery title and file count clear of both header buttons as the header collapses. Disable both gallery buttons together while the scanner opens.
+- Show a slim scrollbar in the theme’s primary color while scrolling through the file grid.
+
+### Technical Changes
+
+- Test button spacing and alignment as gallery actions change. Refresh the README and Play listing screenshots and add previews of Theme, Save location and Privacy to the README.
+- Set the Android version to 2.0.4 (code 16) and rebuild the signed GitHub APK and SHA-256 checksum.
+
+## [2.0.3] - Draft
+
+### Added
+
+- Add a three-dot **Options** menu for **Theme**, **Save location** and **Privacy** on the home screen and in the gallery. Each dialog uses the same selection rows and Cancel and Continue actions.
+- Add **Clear gallery on opening** as the default for Standard Share and Secure Share. Returning to the app starts at home while active downloads can finish with the gallery hidden. Saved files stay in place. Choose **Resume last gallery** to return to an available transfer and enter the key again for Secure Share.
+
+### Improved
+
+- Shorten the bottom bar’s **Deduplicate** label to **Dedup**. The dialog still says **Deduplicate files**.
 - Keep duplicate cleanup in one dialog from the initial choice through scanning, review, deletion and results. When Android requires access, the same dialog stays open while Snap Copy checks the permission.
 - Show access errors and save folder changes in the cleanup dialog. Keep the duplicate count, total size and explicit **Delete** confirmation before removing any files.
+- Use native Android toasts for refresh results, invalid QR codes and camera settings errors. Keep **Retry** available in the gallery. Use the theme’s primary color for scanner text and request it for toast text where Android supports it.
+
+### Technical Changes
+
+- Document shared UI components in the project guidelines and test menu layout, saved preferences, native toast delivery and gallery behavior across app restarts and active downloads.
+- Update the README and privacy policy for the new gallery settings and refresh the app and Play listing screenshots.
+- Set the Android version to 2.0.3 (code 15) and rebuild the signed GitHub APK and SHA-256 checksum.
 
 ## [2.0.2] - Draft
 
