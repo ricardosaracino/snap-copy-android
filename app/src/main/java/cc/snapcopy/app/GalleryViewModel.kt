@@ -464,8 +464,7 @@ class GalleryViewModel(
 
     val request = mutable.value.cleanup as? Cleanup.Access ?: return
     // Settings doesn't return a grant result. Check Android's actual permission on return.
-    mutable.update { it.copy(cleanup = null, preparing = true) }
-    prepareFolder {
+    runCleanup(Cleanup.Working(Cleanup.Operation.CHECK_ACCESS)) {
       if (request.required == CleanupAccess.FOLDER && uri != null) {
         folders.grantCleanupFolder(request.destination, uri)
       }
@@ -474,9 +473,9 @@ class GalleryViewModel(
         folders.current != request.destination || destination == null ||
         folders.requiredCleanupAccess(destination) != null
       ) {
-        finished("Folder access wasn’t granted. No files were checked.")
+        cleanupStopped("Folder access wasn’t granted. No files were checked.")
       } else {
-        mutable.update { it.copy(preparing = false, cleanup = Cleanup.Choose(destination)) }
+        mutable.update { it.copy(cleanup = Cleanup.Choose(destination)) }
       }
     }
   }
@@ -484,7 +483,7 @@ class GalleryViewModel(
   fun cleanupAccessUnavailable() {
 
     if (mutable.value.cleanup is Cleanup.Access) {
-      finished("Couldn’t open Android’s access settings. No files were checked.")
+      cleanupStopped("Couldn’t open Android’s access settings. No files were checked.")
     }
   }
 
@@ -492,7 +491,7 @@ class GalleryViewModel(
 
     val choice = mutable.value.cleanup as? Cleanup.Choose ?: return
 
-    runCleanup(Cleanup.Working(deleting = false)) {
+    runCleanup(Cleanup.Working(Cleanup.Operation.SCAN)) {
 
       val plan = folders.deduplicator.scan(choice.destination, order) { checked, total ->
         updateCleanup { it.copy(checked = checked, total = total) }
@@ -511,11 +510,11 @@ class GalleryViewModel(
     val plan = (mutable.value.cleanup as? Cleanup.Review)?.plan ?: return
 
     if (folders.cleanupDestination != plan.destination) {
-      finished("The save folder changed. Check for duplicates again.")
+      cleanupStopped("The save folder changed. Check for duplicates again.")
       return
     }
 
-    runCleanup(Cleanup.Working(deleting = true, total = plan.count)) {
+    runCleanup(Cleanup.Working(Cleanup.Operation.DELETE, total = plan.count)) {
 
       val deleted = folders.deduplicator.delete(plan) { checked, removed ->
         updateCleanup { it.copy(checked = checked, deleted = removed) }
@@ -532,6 +531,11 @@ class GalleryViewModel(
     mutable.update { it.copy(cleanup = result) }
   }
 
+  private fun cleanupStopped(message: String) {
+
+    showResult(Cleanup.Result("Cleanup stopped", deletedSoFar(), detail = message))
+  }
+
   private fun runCleanup(initial: Cleanup.Working, action: suspend () -> Unit) {
 
     mutable.update { it.copy(cleanup = initial) }
@@ -540,15 +544,18 @@ class GalleryViewModel(
       try {
         action()
       } catch (cancelled: CancellationException) {
-        if (initial.deleting) {
+        if (initial.operation == Cleanup.Operation.DELETE) {
           showResult(Cleanup.Result("Cleanup cancelled", deletedSoFar()))
         } else {
           finished()
         }
         throw cancelled
-      } catch (_: Exception) {
-        val message = "Couldn’t check the save folder. Check folder access and try again."
-        showResult(Cleanup.Result("Cleanup stopped", deletedSoFar(), detail = message))
+      } catch (error: Exception) {
+        val message = when (initial.operation) {
+          Cleanup.Operation.CHECK_ACCESS -> error.message ?: "Couldn’t use this folder."
+          else -> "Couldn’t check the save folder. Check folder access and try again."
+        }
+        cleanupStopped(message)
       }
     }
   }

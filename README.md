@@ -62,7 +62,7 @@ Changing colors, rotating the phone or returning from the scanner, folder picker
 <p align="center">
   <a href="docs/screenshots/transfer-key.png"><img src="docs/screenshots/transfer-key.png" width="32%" alt="Secure Share prompt with an empty transfer key field"></a>
   <a href="docs/screenshots/transfer-gallery.png"><img src="docs/screenshots/transfer-gallery.png" width="32%" alt="Unlocked gallery with three files selected and Lock after Scan in the bottom bar"></a>
-  <a href="docs/screenshots/deduplicate.png"><img src="docs/screenshots/deduplicate.png" width="32%" alt="Deduplicate dialog with Keep newest selected and Continue enabled"></a>
+  <a href="docs/screenshots/deduplicate.png"><img src="docs/screenshots/deduplicate.png" width="32%" alt="Deduplicate files dialog with Continue disabled until you choose Keep newest or Keep oldest"></a>
 </p>
 
 **Scan**, **Folder** and **Deduplicate** are available before you open a transfer. **Download** appears only when a transfer contains files. Closing the scanner leaves your current transfer unchanged.
@@ -78,7 +78,9 @@ Saving new files in Downloads needs no storage permission. Snap Copy keeps any f
 
 For a custom folder, Snap Copy reads existing names once per batch. If a name is taken, it tries numbered copies such as `photo (1).jpg` and remembers where to continue for the next file. If the folder provider leaves out information needed to save files safely, choose another folder and retry.
 
-Tap **Deduplicate** to find identical files in the save folder, even if their names differ. Choose **Keep newest** or **Keep oldest**. Snap Copy uses the last modified date, then the filename and file identifier to break ties. Tap **Continue** to scan. Review the count and total size before tapping **Delete**. The results show how many files were deleted or skipped. Cancelling stops further deletions. Snap Copy can’t restore files it has already deleted.
+Tap **Deduplicate** to find identical files in the save folder, even if their names differ. Snap Copy keeps one dialog open throughout cleanup. If Android needs permission, grant access and return to the dialog.
+
+Choose **Keep newest** or **Keep oldest**. Snap Copy uses the last modified date, then the filename and file identifier to break ties. Tap **Continue** to scan. Review the count and total size before tapping **Delete**. The dialog then shows deletion progress and how many files were deleted or skipped. If the scan finds no duplicates, it goes straight to the result. Cancelling stops further deletions. Snap Copy can’t restore files it has already deleted.
 
 Each scan checks files saved by any app directly in the selected folder. Snap Copy skips subfolders, incomplete files and files that lack size, modification or deletion information. It rechecks each pair before deletion.
 

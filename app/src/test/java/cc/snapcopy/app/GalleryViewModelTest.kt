@@ -318,9 +318,13 @@ class GalleryViewModelTest {
         gallery.scanDuplicates(DeleteOrder.NEWEST_FIRST)
         gallery.cleanupAccessReturned(null)
         dispatcher.scheduler.advanceUntilIdle()
-        assertFalse(gallery.state.value.locked)
-        assertTrue(gallery.state.value.notice!!.contains("No files were checked"))
+        val denied = gallery.state.value.cleanup as Cleanup.Result
+        assertTrue(denied.detail!!.contains("No files were checked"))
+        assertTrue(gallery.state.value.locked)
+        assertNull(gallery.state.value.notice)
         assertTrue(savedFiles.reads.isEmpty())
+        gallery.cancelCleanup()
+        assertFalse(gallery.state.value.locked)
 
         gallery.deduplicate()
         gallery.onForeground()
@@ -335,6 +339,34 @@ class GalleryViewModelTest {
         gallery.deleteDuplicates()
         dispatcher.scheduler.advanceUntilIdle()
         assertEquals(listOf("outside"), savedFiles.removed)
+    }
+
+    @Test
+    fun folderGrantKeepsTheCleanupDialogOpenUntilTheChoiceIsReady() {
+        var granted = false
+        val downloads = object : FolderAccess by folders {
+            override val current = Destination.Downloads
+            override val cleanupDestination: Destination
+                get() = if (granted) Destination.Folder("downloads") else current
+
+            override fun requiredCleanupAccess(destination: Destination) =
+                if (granted) null else CleanupAccess.FOLDER
+
+            override suspend fun grantCleanupFolder(destination: Destination, uri: String) {
+                gate.await()
+                granted = true
+            }
+        }
+        val gallery = GalleryViewModel(api, downloads, { error("Unexpected secure transfer") })
+        gallery.deduplicate()
+        gallery.cleanupAccessReturned("downloads")
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(Cleanup.Working(Cleanup.Operation.CHECK_ACCESS), gallery.state.value.cleanup)
+        assertTrue(gallery.state.value.locked)
+        gate.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(Cleanup.Choose(Destination.Folder("downloads")), gallery.state.value.cleanup)
+        assertTrue(savedFiles.reads.isEmpty())
     }
 
     @Test
@@ -429,9 +461,12 @@ class GalleryViewModelTest {
         directory = "new"
         model.deleteDuplicates()
         dispatcher.scheduler.advanceUntilIdle()
-        assertFalse(model.state.value.locked)
-        assertNotNull(model.state.value.notice)
+        val stopped = model.state.value.cleanup as Cleanup.Result
+        assertTrue(stopped.detail!!.contains("save folder changed"))
+        assertNull(model.state.value.notice)
         assertTrue(savedFiles.removed.isEmpty())
+        model.cancelCleanup()
+        assertFalse(model.state.value.locked)
     }
 
     @Test

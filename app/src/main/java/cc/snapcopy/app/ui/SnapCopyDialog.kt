@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -33,6 +34,25 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+
+// A new page changes the contents and actions without replacing the dialog window.
+internal class DialogPage(
+  val title: String,
+  val action: String,
+  val onAction: () -> Unit,
+  val onCancel: (() -> Unit)? = null,
+  val enabled: Boolean = true,
+  val properties: DialogProperties = DialogProperties(),
+  val content: @Composable () -> Unit,
+)
+
+@Composable
+internal fun SnapCopyDialog(page: DialogPage) {
+
+  with(page) {
+    SnapCopyDialog(title, action, onAction, onCancel, enabled, properties, content)
+  }
+}
 
 @Composable
 internal fun SnapCopyDialog(
@@ -53,12 +73,14 @@ internal fun SnapCopyDialog(
       Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
     },
     text = {
-      ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
-        Column(
-          Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-          verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          content()
+      key(title) {
+        ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+          Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            content()
+          }
         }
       }
     },
@@ -66,7 +88,10 @@ internal fun SnapCopyDialog(
       { TextButton(onClick = it) { Text("Cancel") } }
     },
     confirmButton = {
-      TextButton(onClick = onAction, enabled = enabled) { Text(action) }
+      // A press that started on the previous page must never confirm a new action.
+      key(title, action) {
+        TextButton(onClick = onAction, enabled = enabled) { Text(action) }
+      }
     },
   )
 }
@@ -80,9 +105,21 @@ internal fun <T : Any> ChoiceDialog(
   content: @Composable (choice: T?, select: (T) -> Unit) -> Unit,
 ) {
 
+  SnapCopyDialog(choicePage(title, current, onContinue, onCancel, content))
+}
+
+@Composable
+internal fun <T : Any> choicePage(
+  title: String,
+  current: T? = null,
+  onContinue: (T) -> Unit,
+  onCancel: () -> Unit,
+  content: @Composable (choice: T?, select: (T) -> Unit) -> Unit,
+): DialogPage {
+
   var choice by rememberSaveable(current) { mutableStateOf(current) }
 
-  SnapCopyDialog(
+  return DialogPage(
     title = title,
     action = "Continue",
     onAction = { choice?.let(onContinue) },
@@ -144,7 +181,16 @@ internal fun ProgressDialog(
   content: @Composable () -> Unit,
 ) {
 
-  SnapCopyDialog(
+  SnapCopyDialog(progressPage(title, cancelling, onCancel, content))
+}
+
+internal fun progressPage(
+  title: String,
+  cancelling: Boolean,
+  onCancel: () -> Unit,
+  content: @Composable () -> Unit,
+): DialogPage =
+  DialogPage(
     title = title,
     action = if (cancelling) "Cancelling…" else "Cancel",
     onAction = onCancel,
@@ -152,7 +198,6 @@ internal fun ProgressDialog(
     properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false),
     content = content,
   )
-}
 
 @Composable
 internal fun DialogProgress(fraction: Float? = null) {

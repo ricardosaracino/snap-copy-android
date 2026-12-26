@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+<en-US>
+- Check for duplicates, review the count and size, and follow progress in one dialog. Files are deleted only after you tap Delete.
+</en-US>
+
 ## [2.0.2] - Draft
 
 <en-US>

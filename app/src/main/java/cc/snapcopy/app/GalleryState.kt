@@ -35,8 +35,15 @@ sealed interface Cleanup {
     val detail: String? = null,
   ) : Cleanup
 
+  enum class Operation {
+
+    CHECK_ACCESS,
+    SCAN,
+    DELETE,
+  }
+
   data class Working(
-    val deleting: Boolean,
+    val operation: Operation,
     val checked: Int = 0,
     val total: Int = 0,
     val deleted: Int = 0,

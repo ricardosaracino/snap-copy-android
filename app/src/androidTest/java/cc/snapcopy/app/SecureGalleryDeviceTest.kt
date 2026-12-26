@@ -4,7 +4,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -95,7 +98,8 @@ class SecureGalleryDeviceTest {
             compose.onRoot().performTouchInput { click(position) }
             compose.onNodeWithText("Unlock files").assertDoesNotExist()
             compose.onNodeWithText("App colors").assertIsDisplayed()
-            compose.onNodeWithText(if (original) "Snap Copy" else "System").performClick()
+            val option = if (original) "Snap Copy" else "System"
+            compose.onNode(hasText(option) and hasAnyAncestor(isDialog())).performClick()
             compose.onNodeWithText("Continue").performClick()
             compose.onNodeWithText("Unlock files").assertDoesNotExist()
             file.assertIsDisplayed().assertIsOff()

@@ -50,7 +50,7 @@ adb install -r releases/latest/download/snapcopy.apk
 3. Turn off networking and scan a valid Standard Share code. The app should return to the transfer screen with a connection error. Reconnect and tap **Retry** to load the files.
 4. For a live check, create a temporary transfer using the [six sample photos](../app/src/debug/res/drawable-nodpi/). Scan its QR code, download all six and compare their SHA-256 hashes with the originals. Remove the temporary transfer when finished.
 5. Open a test Secure Share link created with a four-character key. Check that an incorrect key leaves the prompt open. Enter the correct key, verify a preview, save a file and compare it with the original. Tap **Lock** and confirm you need the key to reopen the gallery.
-6. Download the same sample twice into the temporary folder. Tap **Deduplicate**, select **Keep newest** and tap **Continue**. Cancel the review and confirm both copies remain. Repeat the scan, confirm deletion and verify the newer copy and unrelated files remain.
+6. Download the same sample twice into the temporary folder. Tap **Deduplicate**, select **Keep newest** and tap **Continue**. Cancel the review and confirm both copies remain. Repeat the scan and tap **Delete**. Verify that one dialog shows the scan, review, deletion progress and result. Confirm that the newer copy and unrelated files remain. Scan again and check that **No duplicates found** appears in the same dialog.
 
 ## Publish on GitHub
 

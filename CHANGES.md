@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Improved
+
+- Keep duplicate cleanup in one dialog from the initial choice through scanning, review, deletion and results. When Android requires access, the same dialog stays open while Snap Copy checks the permission.
+- Show access errors and save folder changes in the cleanup dialog. Keep the duplicate count, total size and explicit **Delete** confirmation before removing any files.
+
 ## [2.0.2] - Draft
 
 ### Improved

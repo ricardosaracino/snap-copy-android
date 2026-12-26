@@ -21,12 +21,12 @@ internal fun DeduplicateDialog(
   onAccess: (Cleanup.Access) -> Unit,
 ) {
 
-  when (cleanup) {
-    is Cleanup.Access -> RequestAccess(cleanup, { onAccess(cleanup) }, onCancel)
-    is Cleanup.Choose -> ChooseOrder(cleanup.destination, onScan, onCancel)
-    is Cleanup.Review -> ConfirmDeletion(cleanup.plan, onDelete, onCancel)
-    is Cleanup.Working -> CleanupProgress(cleanup, onCancel)
-    is Cleanup.Result -> SnapCopyDialog(cleanup.title, "Close", onCancel) {
+  val page = when (cleanup) {
+    is Cleanup.Access -> accessPage(cleanup, { onAccess(cleanup) }, onCancel)
+    is Cleanup.Choose -> orderPage(cleanup.destination, onScan, onCancel)
+    is Cleanup.Review -> reviewPage(cleanup.plan, onDelete, onCancel)
+    is Cleanup.Working -> cleanupProgressPage(cleanup, onCancel)
+    is Cleanup.Result -> DialogPage(cleanup.title, "Close", onCancel) {
       Text(if (cleanup.deleted == 1) "1 file deleted." else "${cleanup.deleted} files deleted.")
       if (cleanup.skipped > 0) {
         Text(if (cleanup.skipped == 1) "1 file skipped." else "${cleanup.skipped} files skipped.")
@@ -34,13 +34,17 @@ internal fun DeduplicateDialog(
       cleanup.detail?.let { Text(it) }
     }
   }
+  SnapCopyDialog(page)
 }
 
-@Composable
-private fun RequestAccess(request: Cleanup.Access, onContinue: () -> Unit, onCancel: () -> Unit) {
+private fun accessPage(
+  request: Cleanup.Access,
+  onContinue: () -> Unit,
+  onCancel: () -> Unit,
+): DialogPage {
 
   val allFiles = request.required == CleanupAccess.ALL_FILES
-  SnapCopyDialog(
+  return DialogPage(
     title = if (allFiles) "Check all files in Downloads?" else "Allow folder access?",
     action = if (allFiles) "Open settings" else "Continue",
     onAction = onContinue,
@@ -61,13 +65,12 @@ private fun RequestAccess(request: Cleanup.Access, onContinue: () -> Unit, onCan
 }
 
 @Composable
-private fun ChooseOrder(
+private fun orderPage(
   destination: Destination,
   onScan: (DeleteOrder) -> Unit,
   onCancel: () -> Unit,
-) {
-
-  ChoiceDialog(
+): DialogPage =
+  choicePage(
     title = "Deduplicate files",
     onContinue = onScan,
     onCancel = onCancel,
@@ -90,20 +93,20 @@ private fun ChooseOrder(
       icon = R.drawable.ic_deduplicate,
     ) { select(DeleteOrder.NEWEST_FIRST) }
   }
-}
 
-@Composable
-private fun ConfirmDeletion(plan: DuplicatePlan, onDelete: () -> Unit, onCancel: () -> Unit) {
-
-  val size = Formatter.formatFileSize(LocalContext.current, plan.bytes)
-  val count = if (plan.count == 1) "1 duplicate" else "${plan.count} duplicates"
-
-  SnapCopyDialog(
+private fun reviewPage(
+  plan: DuplicatePlan,
+  onDelete: () -> Unit,
+  onCancel: () -> Unit,
+): DialogPage =
+  DialogPage(
     title = "Delete duplicate files?",
     action = "Delete",
     onAction = onDelete,
     onCancel = onCancel,
   ) {
+    val size = Formatter.formatFileSize(LocalContext.current, plan.bytes)
+    val count = if (plan.count == 1) "1 duplicate" else "${plan.count} duplicates"
     Text(saveLocationLabel(plan.destination))
     Text("$count · $size", style = MaterialTheme.typography.titleSmall)
     if (plan.skipped > 0) {
@@ -111,13 +114,14 @@ private fun ConfirmDeletion(plan: DuplicatePlan, onDelete: () -> Unit, onCancel:
     }
     Text("This action can’t be undone.")
   }
-}
 
-@Composable
-private fun CleanupProgress(progress: Cleanup.Working, onCancel: () -> Unit) {
-
-  ProgressDialog(
-    title = if (progress.deleting) "Deleting duplicates" else "Checking for duplicates",
+private fun cleanupProgressPage(progress: Cleanup.Working, onCancel: () -> Unit): DialogPage =
+  progressPage(
+    title = when (progress.operation) {
+      Cleanup.Operation.CHECK_ACCESS -> "Checking folder access"
+      Cleanup.Operation.SCAN -> "Checking for duplicates"
+      Cleanup.Operation.DELETE -> "Deleting duplicates"
+    },
     cancelling = progress.cancelling,
     onCancel = onCancel,
   ) {
@@ -127,8 +131,7 @@ private fun CleanupProgress(progress: Cleanup.Working, onCancel: () -> Unit) {
       Text("${progress.checked} of ${progress.total} checked")
       DialogProgress(progress.checked.toFloat() / progress.total)
     }
-    if (progress.deleting) {
+    if (progress.operation == Cleanup.Operation.DELETE) {
       Text("Files deleted: ${progress.deleted}")
     }
   }
-}

@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -153,14 +154,81 @@ class DeduplicateDialogDeviceTest {
     }
 
     @Test
+    fun oneDialogStaysOpenFromAccessThroughReviewAndDeletion() {
+        val destination = Destination.Downloads
+        val dialog = mutableStateOf<Cleanup>(Cleanup.Access(destination, CleanupAccess.ALL_FILES))
+        val checking = Cleanup.Working(Cleanup.Operation.SCAN, total = 2)
+        val deleting = Cleanup.Working(Cleanup.Operation.DELETE, total = 1)
+        var deletions = 0
+        var closed = false
+        compose.setContent {
+            SnapCopyTheme(systemColors = true) {
+                DeduplicateDialog(
+                    cleanup = dialog.value,
+                    onAccess = { dialog.value = Cleanup.Working(Cleanup.Operation.CHECK_ACCESS) },
+                    onScan = { dialog.value = checking },
+                    onDelete = {
+                        deletions++
+                        dialog.value = deleting
+                    },
+                    onCancel = { closed = true },
+                )
+            }
+        }
+        val window = compose.onNode(isDialog()).fetchSemanticsNode().id
+        fun checkPage(title: String) {
+            compose.onNodeWithText(title).assertIsDisplayed()
+            assertEquals(window, compose.onNode(isDialog()).fetchSemanticsNode().id)
+        }
+
+        checkPage("Check all files in Downloads?")
+        compose.onNodeWithText("Open settings").performClick()
+        checkPage("Checking folder access")
+        compose.runOnIdle { dialog.value = Cleanup.Choose(destination) }
+        checkPage("Deduplicate files")
+        compose.onNodeWithText("Continue").assertIsNotEnabled()
+        compose.onNodeWithText("Keep newest").performScrollTo().performClick()
+        compose.onNodeWithText("Continue").performClick()
+        checkPage("Checking for duplicates")
+        compose.onNodeWithText("Delete").assertDoesNotExist()
+        compose.runOnIdle {
+            val remove = SavedFile("1", "a", 10, 1)
+            val keep = SavedFile("2", "b", 10, 2)
+            val pairs = listOf(Duplicate(keep, remove, "hash"))
+            dialog.value = Cleanup.Review(DuplicatePlan(destination, pairs, skipped = 0))
+        }
+        checkPage("Delete duplicate files?")
+        compose.onNodeWithText("1 duplicate ·", substring = true).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(0, deletions) }
+        compose.onNodeWithText("Delete").performClick()
+        checkPage("Deleting duplicates")
+        compose.onNodeWithText("Delete").assertDoesNotExist()
+        compose.onNodeWithText("Files deleted: 0").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(1, deletions)
+            dialog.value = Cleanup.Result("Cleanup complete", 1)
+        }
+        checkPage("Cleanup complete")
+        compose.onNodeWithText("1 file deleted.").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").assertDoesNotExist()
+        compose.onNodeWithText("Close").performClick()
+        compose.runOnIdle { assertTrue(closed) }
+    }
+
+    @Test
     fun emptyAndPartialResultsShowActualCounts() {
-        val result = mutableStateOf(Cleanup.Result("No duplicates found", 0))
+        val result = mutableStateOf<Cleanup>(Cleanup.Working(Cleanup.Operation.SCAN))
         compose.setContent {
             SnapCopyTheme {
                 DeduplicateDialog(result.value, onScan = {}, onDelete = {}, onCancel = {}, onAccess = {})
             }
         }
+        compose.onNodeWithText("Checking for duplicates").assertIsDisplayed()
+        val window = compose.onNode(isDialog()).fetchSemanticsNode().id
+        compose.runOnIdle { result.value = Cleanup.Result("No duplicates found", 0) }
         compose.onNodeWithText("No duplicates found").assertIsDisplayed()
+        assertEquals(window, compose.onNode(isDialog()).fetchSemanticsNode().id)
+        compose.onNodeWithText("Delete").assertDoesNotExist()
         compose.onNodeWithText("0 files deleted.").assertIsDisplayed()
         compose.runOnIdle { result.value = Cleanup.Result("Cleanup complete", 3, skipped = 1) }
         compose.onNodeWithText("3 files deleted.").assertIsDisplayed()
