@@ -4,10 +4,13 @@ import cc.snapcopy.app.data.CleanupAccess
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.DuplicatePlan
 import cc.snapcopy.app.data.TransferFile
+import java.time.Instant
 
 sealed interface SaveResult {
 
   data object Saved : SaveResult
+
+  data object Sent : SaveResult
 
   data class Failed(val reason: String) : SaveResult
 }
@@ -18,7 +21,52 @@ data class BatchProgress(
   val ignored: Int = 0,
   val fraction: Float?,
   val cancelling: Boolean = false,
-)
+) {
+
+  internal fun completed(result: SaveResult): BatchProgress = when (result) {
+    SaveResult.Saved, SaveResult.Sent -> copy(saved = saved + 1)
+    is SaveResult.Failed -> copy(failed = failed + 1, fraction = null)
+  }
+}
+
+/** Tracks byte counts for one sequential batch. Each file reports its own running total. */
+internal class BatchProgressTracker(
+  files: List<TransferFile>,
+  private val report: (Float) -> Unit,
+) {
+
+  private var total = if (files.all { it.size != null }) {
+    files.sumOf { requireNotNull(it.size).toDouble() }
+  } else {
+    0.0
+  }
+  private var completedBytes = 0.0
+  private var lastPercent = 0
+
+  fun start(ignored: Int) = BatchProgress(ignored = ignored, fraction = if (total > 0) 0f else null)
+
+  fun progress(bytes: Long) {
+    if (total <= 0) return
+
+    val fraction = ((completedBytes + bytes) / total).coerceIn(0.0, 1.0).toFloat()
+    val percent = (fraction * 100).toInt()
+    if (percent > lastPercent) {
+      lastPercent = percent
+      report(fraction)
+    }
+  }
+
+  fun skip(file: TransferFile) {
+    total -= file.size ?: 0L
+    progress(0)
+  }
+
+  fun complete(file: TransferFile, result: SaveResult) {
+    // A failed file may have transferred only some of its bytes. Keep progress indeterminate.
+    if (result is SaveResult.Failed) total = 0.0
+    completedBytes += file.size ?: 0L
+  }
+}
 
 sealed interface Cleanup {
 
@@ -53,6 +101,12 @@ sealed interface Cleanup {
 
 data class KeyPrompt(val busy: Boolean = false, val error: String? = null)
 
+data class SendState(
+  val deadline: Instant? = null,
+  val picking: Boolean = false,
+  val creatingKey: Boolean = false,
+)
+
 data class GalleryState(
   val id: String? = null,
   val secure: Boolean = false,
@@ -71,10 +125,11 @@ data class GalleryState(
   val refreshing: Boolean = false,
   val refreshError: String? = null,
   val listRevision: Int = 0,
+  val send: SendState? = null,
 ) {
 
   val locked
-    get() = preparing || (progress != null) || (cleanup != null)
+    get() = preparing || (progress != null) || (cleanup != null) || send?.picking == true
 
   val galleryHidden
     get() = keyPrompt != null || clearAfterSave
@@ -82,11 +137,15 @@ data class GalleryState(
   val hasFailures
     get() = results.values.any { it is SaveResult.Failed }
 
+  // Sending allows adding new selections before retrying failed files.
+  internal val retryFailed
+    get() = (send == null || selected.isEmpty()) && hasFailures
+
   // File keys are unique and a completed file is never selected.
   val ignoredCount
     get() = files.size - selected.size - results.size
 
-  internal fun downloadTargets(retryFailed: Boolean): List<TransferFile> =
+  internal fun batchTargets(retryFailed: Boolean): List<TransferFile> =
     files.filter { (slug) ->
       if (retryFailed) results[slug] is SaveResult.Failed else slug in selected
     }
@@ -95,7 +154,6 @@ data class GalleryState(
     file.slug in selected || results[file.slug] is SaveResult.Failed
 
   internal fun withFiles(updated: List<TransferFile>): GalleryState {
-
     // A successful refresh still advances listRevision so failed previews can retry.
     if (files == updated) return this
 

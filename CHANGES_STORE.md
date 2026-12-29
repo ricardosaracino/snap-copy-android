@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+<en-US>
+- Scan the QR code on your computer, choose files and review them in the gallery before sending. Retry failed uploads or add more files while the link is open.
+- Check the sending mode and upload deadline in the gallery. If an upload fails, track the remaining progress by file count.
+- For Secure Copy, enter your own key or generate a six-word passphrase on your phone.
+</en-US>
+
 ## [2.0.4] - Draft
 
 <en-US>

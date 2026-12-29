@@ -1,7 +1,6 @@
 package cc.snapcopy.app
 
 import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -47,19 +46,15 @@ internal const val SCANNED_LINK = "cc.snapcopy.app.SCANNED_LINK"
 class QrCameraActivity : ComponentActivity() {
 
   private var cameraAllowed by mutableStateOf(false)
-
   private var permissionRequested by mutableStateOf(false)
-
   private var showRationale by mutableStateOf(false)
 
   private val permission =
     registerForActivityResult(RequestPermission()) {
-
       updateCameraPermission()
     }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-
     super.onCreate(savedInstanceState)
 
     enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
@@ -69,15 +64,12 @@ class QrCameraActivity : ComponentActivity() {
     permissionRequested = savedInstanceState?.getBoolean("permissionRequested") == true
 
     setContent {
-
       SnapCopyTheme(useSystemColors) {
-
         val showToast = rememberToast()
         var invalidCode by remember { mutableStateOf(false) }
         var cameraError by remember { mutableStateOf(false) }
 
         LaunchedEffect(invalidCode) {
-
           if (invalidCode) {
             showToast("That isn’t a Snap Copy QR code")
             // The camera can report the same code on every frame.
@@ -87,20 +79,15 @@ class QrCameraActivity : ComponentActivity() {
         }
 
         LaunchedEffect(Unit) {
-
           if (!cameraAllowed && !permissionRequested && !showRationale) {
             requestCamera()
           }
         }
 
-        Box(Modifier
-          .fillMaxSize()
-          .background(Color.Black)) {
-
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
           if (cameraAllowed && !cameraError) {
             QrCameraPreview(
               onCodes = codes@{ codes ->
-
                 if (isFinishing) {
                   return@codes
                 }
@@ -120,10 +107,7 @@ class QrCameraActivity : ComponentActivity() {
 
           HeaderBackButton(onClick = ::finish, contentDescription = "Close scanner")
 
-          Box(Modifier
-            .fillMaxSize()
-            .safeDrawingPadding()
-            .padding(16.dp)) {
+          Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
             if (!cameraAllowed || cameraError) {
               val settings = permissionRequested && !showRationale
               Surface(
@@ -156,7 +140,6 @@ class QrCameraActivity : ComponentActivity() {
               }
             } else {
               FloatingControlSurface(Modifier.align(Alignment.BottomCenter)) {
-
                 Text(
                   "Point at a Snap Copy QR code",
                   Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -172,14 +155,12 @@ class QrCameraActivity : ComponentActivity() {
   }
 
   override fun onResume() {
-
     super.onResume()
 
     updateCameraPermission()
   }
 
   private fun updateCameraPermission() {
-
     cameraAllowed =
       checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
@@ -187,33 +168,22 @@ class QrCameraActivity : ComponentActivity() {
   }
 
   override fun onSaveInstanceState(outState: Bundle) {
-
     outState.putBoolean("permissionRequested", permissionRequested)
 
     super.onSaveInstanceState(outState)
   }
 
   private fun openCameraSettings(showToast: (String) -> Unit) {
-
-    try {
-
+    launchSystemActivity(
+      onUnavailable = { showToast("Allow camera access for Snap Copy in Android settings.") },
+    ) {
       startActivity(
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()),
       )
-
-      return
-
-    } catch (_: ActivityNotFoundException) {
-      // Some devices have no app settings activity.
-    } catch (_: SecurityException) {
-      // Settings access may be restricted on managed devices.
     }
-
-    showToast("Allow camera access for Snap Copy in Android settings.")
   }
 
   private fun requestCamera() {
-
     permissionRequested = true
 
     permission.launch(Manifest.permission.CAMERA)

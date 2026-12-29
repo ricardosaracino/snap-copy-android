@@ -12,7 +12,6 @@ import androidx.core.text.color
 
 @Composable
 internal fun rememberToast(): (String) -> Unit {
-
   val context = LocalContext.current.applicationContext
   val primary = MaterialTheme.colorScheme.primary.toArgb()
 
@@ -22,7 +21,6 @@ internal fun rememberToast(): (String) -> Unit {
 }
 
 internal fun showToast(context: Context, message: String, primary: Int) {
-
   // Android owns the toast window and may override text styling.
   val text = buildSpannedString { color(primary) { append(message) } }
   Toast.makeText(context, text, Toast.LENGTH_SHORT).show()

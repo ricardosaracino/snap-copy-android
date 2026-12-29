@@ -27,7 +27,6 @@ class StandardApi(writer: OriginalWriter, base: HttpUrl = apiBase) : TransferApi
     response: Response,
     requests: TransferRequests,
   ): Original {
-
     val length = response.body.contentLength().takeIf { it >= 0 }
     if (length != null && file.size != null && length != file.size) {
       throw IOException("The download size differs from the file list. Try again.")
@@ -38,7 +37,6 @@ class StandardApi(writer: OriginalWriter, base: HttpUrl = apiBase) : TransferApi
   }
 
   private fun previewUrl(path: String?): String? {
-
     if (path.isNullOrBlank() || path.startsWith("//")) {
       return null
     }
@@ -54,7 +52,6 @@ class StandardApi(writer: OriginalWriter, base: HttpUrl = apiBase) : TransferApi
 
     return url
       .takeIf {
-
         (it.scheme == base.scheme) &&
           (it.host == base.host) &&
           (it.port == base.port) &&

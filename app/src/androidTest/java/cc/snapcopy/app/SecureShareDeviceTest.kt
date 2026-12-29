@@ -127,6 +127,8 @@ class SecureShareDeviceTest {
             }
         }
         compose.onNodeWithText("Secure Copy — Download").assertDoesNotExist()
+        compose.onNodeWithText("Generate passphrase").assertDoesNotExist()
+        compose.onNodeWithText("Confirm key").assertDoesNotExist()
         compose.onNodeWithText(
             "Enter the key used to encrypt these files to unlock them. " +
                 "Your key stays on this device."

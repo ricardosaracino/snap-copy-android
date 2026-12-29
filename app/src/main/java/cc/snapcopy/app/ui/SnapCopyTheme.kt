@@ -71,7 +71,6 @@ internal var Context.useSystemColors: Boolean
 
 @Composable
 fun SnapCopyTheme(systemColors: Boolean = false, content: @Composable () -> Unit) {
-
   val dark = isSystemInDarkTheme()
   val colors = when {
     !systemColors -> SnapCopyColors
@@ -91,7 +90,6 @@ internal fun FloatingControlSurface(
   modifier: Modifier = Modifier,
   content: @Composable () -> Unit,
 ) {
-
   val colors = MaterialTheme.colorScheme
   Surface(
     modifier = modifier,
@@ -109,9 +107,8 @@ internal fun ThemeDialog(
   onSelect: (Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
-
   ChoiceDialog(
-    title = "Theme",
+    title = GalleryDialog.THEME.title,
     current = systemColors,
     onContinue = onSelect,
     onCancel = onDismiss,

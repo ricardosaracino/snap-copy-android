@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.nonInteractiveScrollbar
@@ -64,6 +65,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -73,12 +75,16 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import cc.snapcopy.app.GalleryState
 import cc.snapcopy.app.R
 import cc.snapcopy.app.SaveResult
 import cc.snapcopy.app.data.TransferFile
@@ -89,20 +95,40 @@ import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import kotlinx.coroutines.CancellationException
 
+private val collapsedInset = HeaderButtonInset + HeaderButtonSize + 8.dp
+private val collapsedPadding = 9.dp
+
+internal data class UploadHeader(val title: String, val deadline: String)
+
+@Composable
+private fun coverTitleStyle(collapse: Float) = LocalTextStyle.current.copy(
+  fontSize = (28f - (9f * collapse)).sp,
+  fontWeight = FontWeight.SemiBold,
+  lineBreak = LineBreak.Heading,
+)
+
+@Composable
+private fun coverCountStyle() = LocalTextStyle.current.copy(
+  fontSize = 14.sp,
+  fontWeight = FontWeight.Normal,
+)
+
 @Composable
 internal fun TransferGallery(
-  files: List<TransferFile>,
-  selected: Set<String>,
-  results: Map<String, SaveResult>,
-  locked: Boolean,
+  state: GalleryState,
   counts: String,
   onToggle: (String) -> Unit,
   onFailure: (String) -> Unit,
-  refreshing: Boolean,
-  listRevision: Int,
   onRefresh: () -> Unit,
+  upload: UploadHeader?,
 ) {
-
+  // Capture only the fields the grid uses so progress updates can skip its content.
+  val files = state.files
+  val selected = state.selected
+  val results = state.results
+  val locked = state.locked
+  val refreshing = state.refreshing
+  val listRevision = state.listRevision
   val refreshState = rememberPullToRefreshState()
   val gridState = rememberLazyGridState()
 
@@ -121,9 +147,7 @@ internal fun TransferGallery(
 
   val onAspect: (TransferFile, Float) -> Unit =
     remember(aspects) {
-
       { file, aspect ->
-
         // The cover and tile can be sampled at slightly different sizes.
         if (aspect == 0f || file !in aspects) {
           aspects[file] = aspect
@@ -141,16 +165,34 @@ internal fun TransferGallery(
         onRefresh = onRefresh,
       ),
   ) {
-
     val width = maxWidth
 
     val density = LocalDensity.current
 
-    val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
+    val safe = WindowInsets.safeDrawing.asPaddingValues()
+    val safeTop = safe.calculateTopPadding()
+    val safeBottom = safe.calculateBottomPadding()
 
-    val safeBottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
-
-    val compact = safeTop + 64.dp
+    val compact = safeTop + if (upload == null) {
+      64.dp
+    } else {
+      // The full mode and deadline can each wrap between Back and Options.
+      val measurer = rememberTextMeasurer()
+      val titleStyle = coverTitleStyle(1f)
+      val direction = LocalLayoutDirection.current
+      val sides = safe.calculateLeftPadding(direction) + safe.calculateRightPadding(direction)
+      val countStyle = coverCountStyle()
+      val deadlineStyle = MaterialTheme.typography.bodyMedium
+      with(density) {
+        val space = (width - sides - collapsedInset * 2).roundToPx()
+        val bounds = Constraints(maxWidth = space.coerceAtLeast(1))
+        val title = measurer.measure(upload.title, titleStyle, constraints = bounds)
+        val summary = measurer.measure(counts, countStyle, maxLines = 1)
+        val deadline = measurer.measure(upload.deadline, deadlineStyle, constraints = bounds)
+        (title.size.height + summary.size.height + deadline.size.height).toDp() +
+          collapsedPadding * 2
+      }
+    }
 
     val expanded = expandedCoverHeight(width, maxHeight, compact)
 
@@ -160,11 +202,9 @@ internal fun TransferGallery(
 
     val scroll =
       remember(travel) {
-
         object : NestedScrollConnection {
 
           fun consume(delta: Float): Offset {
-
             if (travel <= 0) {
               return Offset.Zero
             }
@@ -211,7 +251,6 @@ internal fun TransferGallery(
     }
 
     Column(Modifier.fillMaxSize()) {
-
       TransferCover(
         height = expanded,
         collapsedHeight = compact,
@@ -226,6 +265,7 @@ internal fun TransferGallery(
         file = cover,
         sharedPreview = coverPreview,
         counts = counts,
+        upload = upload,
         collapseFraction = { collapse },
         onAspect = onAspect,
       )
@@ -253,12 +293,14 @@ internal fun TransferGallery(
         horizontalArrangement = Arrangement.spacedBy(seam),
         verticalArrangement = Arrangement.spacedBy(seam),
       ) {
-
         if (tiles.isEmpty()) {
           item(key = 0, contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
-
             Text(
-              "This transfer is empty. Its files may have expired or been removed.",
+              if (upload != null) {
+                "Choose files to review them before uploading."
+              } else {
+                "This transfer is empty. Its files may have expired or been removed."
+              },
               Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 28.dp, vertical = 40.dp),
@@ -274,7 +316,6 @@ internal fun TransferGallery(
           contentType = { "file" },
           span = { (val span) -> GridItemSpan(span) },
         ) { (val file, val rowRatio) ->
-
           val height = (width / rowRatio).coerceIn(78.dp, maxOf(78.dp, width * 1.8f))
 
           FileTile(
@@ -309,7 +350,6 @@ private fun rememberSecurePreview(
   file: TransferFile?,
   onAspect: (TransferFile, Float) -> Unit,
 ): State<ByteArray?>? {
-
   val load = file?.securePreview ?: return null
   val requests = remember(file) { TransferRequests() }
   val bytes = remember(file) { mutableStateOf<ByteArray?>(null) }
@@ -337,7 +377,6 @@ private fun Preview(
   onAspect: (TransferFile, Float) -> Unit,
   sharedPreview: State<ByteArray?>?,
 ) {
-
   val context = LocalContext.current
   val securePreview = sharedPreview ?: rememberSecurePreview(file, onAspect)
   val data: Any = if (securePreview == null) {
@@ -348,11 +387,10 @@ private fun Preview(
 
   val request =
     remember(file, context, data) {
-
       ImageRequest.Builder(context)
         .data(data)
         .apply {
-          if (securePreview != null) {
+          if (securePreview != null || file.thumbnailUrl?.startsWith("content:") == true) {
             memoryCachePolicy(CachePolicy.DISABLED)
           }
         }
@@ -368,7 +406,6 @@ private fun Preview(
     modifier = modifier,
     contentScale = ContentScale.Crop,
     onState = { state ->
-
       when (state) {
         is AsyncImagePainter.State.Success -> {
           val image = state.result.image
@@ -395,12 +432,12 @@ internal fun TransferCover(
   modifier: Modifier = Modifier,
   file: TransferFile? = null,
   counts: String? = null,
+  upload: UploadHeader? = null,
   collapsedHeight: Dp = height,
   collapseFraction: () -> Float = { 0f },
   sharedPreview: State<ByteArray?>? = null,
   onAspect: (TransferFile, Float) -> Unit = { _, _ -> },
 ) {
-
   // Read scroll state here so dragging the header doesn't recompose the grid.
   val collapse = collapseFraction()
   Box(
@@ -409,11 +446,9 @@ internal fun TransferCover(
       .height(height - (height - collapsedHeight) * collapse)
       .background(Color(0xFF09090B)),
   ) {
-
     if (file != null) {
       // A replacement can keep its slug and URL. Restart the preview for the new file.
       key(file) {
-
         Preview(
           file,
           Modifier
@@ -447,7 +482,6 @@ internal fun TransferCover(
     Box(Modifier.fillMaxSize().background(shade))
 
     if (counts != null) {
-      val collapsedInset = HeaderButtonInset + HeaderButtonSize + 8.dp
       Column(
         Modifier
           .align(Alignment.BottomStart)
@@ -455,28 +489,28 @@ internal fun TransferCover(
           .padding(
             start = lerp(18.dp, collapsedInset, collapse),
             end = lerp(HeaderButtonInset, collapsedInset, collapse),
-            bottom = 14.dp - (5.dp * collapse),
+            bottom = lerp(14.dp, collapsedPadding, collapse),
           ),
       ) {
-
         Text(
-          "Snap Copy",
-          Modifier.semantics { heading() },
+          upload?.title ?: "Snap Copy",
+          Modifier.fillMaxWidth().semantics { heading() },
           color = Color.White,
-          fontSize = (28f - (9f * collapse)).sp,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
+          style = coverTitleStyle(collapse),
+          maxLines = if (upload == null) 1 else Int.MAX_VALUE,
         )
 
-        if (file != null) {
+        if (file != null || upload != null) {
           Text(
             counts,
             color = Color.White,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Normal,
+            style = coverCountStyle(),
             maxLines = if (collapse == 1f) 1 else Int.MAX_VALUE,
             overflow = TextOverflow.Ellipsis,
           )
+        }
+        if (upload != null) {
+          Text(upload.deadline, color = Color.White, style = MaterialTheme.typography.bodyMedium)
         }
       }
     }
@@ -496,28 +530,26 @@ private fun FileTile(
   onFailure: (String) -> Unit,
   sharedPreview: State<ByteArray?>?,
 ) {
-
   val key = file.slug
 
   val action =
     when (result) {
       null ->
         Modifier.toggleable(value = selected, enabled = !locked, role = Role.Checkbox) {
-
           onToggle(key)
         }
 
       is SaveResult.Failed ->
         Modifier.clickable(enabled = !locked, onClickLabel = "Show failure reason") {
-
           onFailure(key)
         }
 
-      SaveResult.Saved -> Modifier
+      SaveResult.Saved, SaveResult.Sent -> Modifier
     }
 
   val description = when (result) {
     SaveResult.Saved -> "Saved"
+    SaveResult.Sent -> "Sent"
     is SaveResult.Failed -> "Failed"
     null -> if (selected) "Selected" else "Not selected"
   }
@@ -528,14 +560,12 @@ private fun FileTile(
       .background(MaterialTheme.colorScheme.surfaceContainerHigh)
       .then(action)
       .semantics(mergeDescendants = true) {
-
         contentDescription = file.filename
 
         stateDescription = description
       }
       .testTag("tile-$key"),
   ) {
-
     if (hasPreview) {
       key(file) {
         Preview(file, Modifier.fillMaxSize(), onAspect, sharedPreview)
@@ -587,7 +617,6 @@ private fun Marker(
   description: String,
   modifier: Modifier,
 ) {
-
   if (result == null) {
     val decoration =
       if (selected) {
@@ -604,7 +633,6 @@ private fun Marker(
         .then(decoration),
       contentAlignment = Alignment.Center,
     ) {
-
       if (selected) {
         Icon(
           painterResource(R.drawable.ic_check),
@@ -629,7 +657,6 @@ private fun Marker(
       horizontalArrangement = Arrangement.spacedBy(4.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-
       Icon(
         painterResource(if (failed) R.drawable.ic_warning else R.drawable.ic_check),
         null,

@@ -9,13 +9,16 @@ import cc.snapcopy.app.data.TransferUnavailable
 import cc.snapcopy.app.data.chunkSize
 import cc.snapcopy.app.data.encodeTransferKey
 import cc.snapcopy.app.data.encryptedSize
+import cc.snapcopy.app.data.matchingTransferKeys
 import cc.snapcopy.app.data.originalSize
 import cc.snapcopy.app.data.transferLink
+import cc.snapcopy.app.data.validTransferKey
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -57,6 +60,17 @@ class SecureTransferTest {
         assertNull(encodeTransferKey("😀😀😀"))
         assertEquals(1024, encodeTransferKey("😀".repeat(256))!!.size)
         assertNull(encodeTransferKey("😀".repeat(257)))
+    }
+
+    @Test
+    fun keyConfirmationPreservesWhitespaceAndChecksNormalizedLimits() {
+        assertTrue(matchingTransferKeys("cafe\u0301", "café"))
+        assertFalse(matchingTransferKeys(" café ", "café"))
+        assertFalse(matchingTransferKeys("Café", "café"))
+        assertFalse(validTransferKey("  abe\u0301  "))
+        assertTrue(validTransferKey("cafe\u0301"))
+        assertTrue(validTransferKey("é".repeat(512)))
+        assertFalse(validTransferKey("é".repeat(513)))
     }
 
     @Test

@@ -55,7 +55,7 @@ class QrScanDeviceTest {
             SnapCopyTheme {
                 SnapCopyScreen(
                     state = gallery.value,
-                    onBack = {}, onToggle = {}, onDownload = {}, onFolder = {},
+                    onBack = {}, onToggle = {}, onDownload = {}, onOption = {},
                     onDeduplicate = { cleanups++ },
                     onScan = { scans++ },
                     onCancel = {}, onRetryList = {}, onFailure = {},

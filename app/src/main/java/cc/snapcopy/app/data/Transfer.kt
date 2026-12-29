@@ -1,7 +1,6 @@
 package cc.snapcopy.app.data
 
 import java.net.URI
-import java.net.URLDecoder
 import java.time.Instant
 
 data class TransferFile(
@@ -15,15 +14,35 @@ data class TransferFile(
 
 internal fun TransferFile.isExpired(now: Instant): Boolean = expiresAt?.let { it <= now } == true
 
-internal fun String.isTransferKey(): Boolean =
+internal fun String.isTransferIdentifier(): Boolean =
   isNotBlank() && this != "." && this != ".." && none { it.isISOControl() }
 
-data class TransferLink(val id: String, val secure: Boolean = false)
+// Keep private fragments out of generated toString(), saved state and download requests.
+class WriteGrant internal constructor(internal val token: String)
 
+data class TransferLink(
+  val id: String,
+  val secure: Boolean = false,
+  val grant: WriteGrant? = null,
+) {
+
+  internal val mode get() = if (secure) "secure" else "standard"
+}
+
+private val receiveId =
+  Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 private val secureId = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+private val grantPattern = Regex("[A-Za-z0-9_-]{43}")
+
+private fun uploadLink(id: String, secure: Boolean, token: String): TransferLink? {
+  val normalized = id.lowercase()
+  if (!receiveId.matches(normalized) || !grantPattern.matches(token)) return null
+  return TransferLink(normalized, secure, WriteGrant(token))
+}
+
+internal fun String.isUploadPath(): Boolean = startsWith("/send/") || startsWith("/secure/send/")
 
 fun transferLink(link: String?): TransferLink? {
-
   val uri = link?.let { runCatching { URI(it) }.getOrNull() } ?: return null
 
   if (
@@ -36,6 +55,11 @@ fun transferLink(link: String?): TransferLink? {
   }
 
   val path = uri.rawPath ?: return null
+  if (path.isUploadPath()) {
+    if (uri.rawQuery != null) return null
+    val token = uri.rawFragment ?: return null
+    return uploadLink(path.substringAfter("/send/"), path.startsWith("/secure/"), token)
+  }
   val secure = path.startsWith("/secure/download/")
   val prefix = if (secure) "/secure/download/" else "/download/"
 
@@ -48,42 +72,7 @@ fun transferLink(link: String?): TransferLink? {
     return id.lowercase().takeIf(secureId::matches)?.let { TransferLink(it, secure = true) }
   }
 
-  return id.takeIf { it.isTransferKey() }?.let { TransferLink(it) }
-}
-
-private val attachmentParameter =
-  Regex(
-    """(?:^|;)\s*(filename\*?)\s*=\s*(?:"((?:\\.|[^"\\]++)*+)"|([^;]*))""",
-    RegexOption.IGNORE_CASE,
-  )
-
-private val quotedEscape = Regex("""\\(["\\])""")
-
-private val controlCharacter = Regex("""\p{Cc}""")
-
-fun outputFilename(disposition: String?, listedName: String): String {
-
-  val names =
-    attachmentParameter.findAll(disposition.orEmpty()).associate { match ->
-
-      val value = match.groups[2]?.value?.replace(quotedEscape, "$1") ?: match.groupValues[3].trim()
-
-      match.groupValues[1].lowercase() to value
-    }
-
-  val extended =
-    names["filename*"]
-      ?.split('\'', limit = 3)
-      ?.takeIf {
-
-        (it.size == 3) && it[0].equals("UTF-8", ignoreCase = true)
-      }
-      ?.let { runCatching { URLDecoder.decode(it[2].replace("+", "%2B"), "UTF-8") }.getOrNull() }
-
-  return sequenceOf(extended, names["filename"], listedName)
-    .filterNotNull()
-    .map { it.substringAfterLast('/').substringAfterLast('\\').replace(controlCharacter, "_") }
-    .firstOrNull { it.isNotBlank() && (it != ".") && (it != "..") } ?: "download"
+  return id.takeIf { it.isTransferIdentifier() }?.let { TransferLink(it) }
 }
 
 sealed interface Destination {

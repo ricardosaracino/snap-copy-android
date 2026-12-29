@@ -18,22 +18,27 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import cc.snapcopy.app.R
 
+private val Context.privacy
+  get() = getSharedPreferences("privacy", Context.MODE_PRIVATE)
+
 internal var Context.clearGalleryOnOpen: Boolean
-  get() = getSharedPreferences("privacy", Context.MODE_PRIVATE).getBoolean("clearGallery", true)
-  set(value) = getSharedPreferences("privacy", Context.MODE_PRIVATE).edit {
-    putBoolean("clearGallery", value)
-  }
+  get() = privacy.getBoolean("clearGallery", true)
+  set(value) = privacy.edit { putBoolean("clearGallery", value) }
+
+internal enum class GalleryDialog(val title: String) {
+
+  THEME("Theme"),
+  FOLDER("Save location"),
+  PRIVACY("Privacy"),
+}
 
 @Composable
 internal fun GalleryOptions(
   enabled: Boolean,
   folderEnabled: Boolean,
-  onTheme: () -> Unit,
-  onFolder: () -> Unit,
-  onPrivacy: () -> Unit,
+  onSelect: (GalleryDialog) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-
   var expanded by remember(enabled) { mutableStateOf(false) }
 
   HeaderIconButton(
@@ -51,28 +56,18 @@ internal fun GalleryOptions(
       shape = MaterialTheme.shapes.extraLarge,
       containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-      fun select(action: () -> Unit) {
-        expanded = false
-        action()
-      }
-
       val padding = PaddingValues(horizontal = 20.dp)
-      DropdownMenuItem(
-        text = { Text("Theme") },
-        onClick = { select(onTheme) },
-        contentPadding = padding,
-      )
-      DropdownMenuItem(
-        text = { Text("Save location") },
-        onClick = { select(onFolder) },
-        enabled = folderEnabled,
-        contentPadding = padding,
-      )
-      DropdownMenuItem(
-        text = { Text("Privacy") },
-        onClick = { select(onPrivacy) },
-        contentPadding = padding,
-      )
+      GalleryDialog.entries.forEach { dialog ->
+        DropdownMenuItem(
+          text = { Text(dialog.title) },
+          onClick = {
+            expanded = false
+            onSelect(dialog)
+          },
+          enabled = dialog != GalleryDialog.FOLDER || folderEnabled,
+          contentPadding = padding,
+        )
+      }
     }
   }
 }
@@ -83,9 +78,8 @@ internal fun PrivacyDialog(
   onSelect: (Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
-
   ChoiceDialog(
-    title = "Privacy",
+    title = GalleryDialog.PRIVACY.title,
     current = clearGallery,
     onContinue = onSelect,
     onCancel = onDismiss,

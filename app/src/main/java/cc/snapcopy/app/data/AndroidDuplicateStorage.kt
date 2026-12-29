@@ -23,7 +23,6 @@ internal class AndroidDuplicateStorage(private val context: Context) : Duplicate
   private val resolver = context.contentResolver
 
   override suspend fun list(destination: Destination): List<SavedFile> {
-
     if (destination is Destination.Folder) return documents(destination.uri.toUri())
 
     val directory = downloads(destination)
@@ -35,7 +34,6 @@ internal class AndroidDuplicateStorage(private val context: Context) : Duplicate
   }
 
   override fun open(file: SavedFile): InputStream {
-
     if (file.uri.startsWith("file:")) {
       return Files.newInputStream(File(URI(file.uri)).toPath(), LinkOption.NOFOLLOW_LINKS)
     }
@@ -47,7 +45,6 @@ internal class AndroidDuplicateStorage(private val context: Context) : Duplicate
     keep: SavedFile,
     remove: SavedFile,
   ): Boolean {
-
     // Reading large files can take time. Recheck both entries after closing the streams.
     if (destination is Destination.Folder) {
       val tree = destination.uri.toUri()
@@ -78,7 +75,6 @@ internal class AndroidDuplicateStorage(private val context: Context) : Duplicate
   // Android 11+ excludes the Downloads root from the folder picker. Read its direct
   // children, including files that have no MediaStore row, only with explicit access.
   private fun downloads(destination: Destination): File {
-
     if (
       destination != Destination.Downloads || Build.VERSION.SDK_INT < 30 ||
       !Environment.isExternalStorageManager()
@@ -93,7 +89,6 @@ internal class AndroidDuplicateStorage(private val context: Context) : Duplicate
   }
 
   private fun snapshot(directory: File, file: File): SavedFile? {
-
     if (
       file.parentFile != directory ||
       file.name.startsWith(".pending-") || file.name.startsWith(".trashed-")
@@ -128,7 +123,6 @@ internal class AndroidDuplicateStorage(private val context: Context) : Duplicate
   )
 
   private suspend fun documents(tree: Uri, file: Uri? = null): List<SavedFile> {
-
     val root = DocumentsContract.getTreeDocumentId(tree)
     val uri = file ?: DocumentsContract.buildChildDocumentsUriUsingTree(tree, root)
     val cursor = resolver.query(uri, columns, null, null, null)
@@ -170,7 +164,6 @@ internal class AndroidDuplicateStorage(private val context: Context) : Duplicate
   }
 
   private fun canDelete(flags: Int): Boolean {
-
     val partial = Build.VERSION.SDK_INT >= 29 && flags and Document.FLAG_PARTIAL != 0
     return flags and Document.FLAG_SUPPORTS_DELETE != 0 &&
       flags and Document.FLAG_VIRTUAL_DOCUMENT == 0 && !partial

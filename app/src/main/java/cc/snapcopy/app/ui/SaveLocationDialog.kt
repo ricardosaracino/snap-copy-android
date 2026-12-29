@@ -39,12 +39,11 @@ internal fun SaveLocationDialog(
   onDownloads: () -> Unit,
   onBrowse: () -> Unit,
 ) {
-
   val active = folderItem(current)
   val selected = if (active == downloads) FolderChoice.DOWNLOADS else FolderChoice.CURRENT
 
   ChoiceDialog(
-    title = "Save location",
+    title = GalleryDialog.FOLDER.title,
     current = selected,
     onContinue = { choice ->
       onDismiss()
@@ -75,14 +74,12 @@ private fun folderItem(destination: Destination): FolderItem =
 
 @Composable
 internal fun saveLocationLabel(destination: Destination): String {
-
   val item = folderItem(destination)
   return if (destination is Destination.Folder) item.title else item.description
 }
 
 @Composable
 private fun customFolder(folder: Destination.Folder): FolderItem {
-
   val tree = remember(folder) { folder.uri.toUri() }
 
   remember(tree) { localFolder(tree) }?.let { return it }
@@ -90,7 +87,6 @@ private fun customFolder(folder: Destination.Folder): FolderItem {
   val resolver = LocalContext.current.contentResolver
 
   val item by produceState(FolderItem("Custom folder", "Loading folder name…"), tree, resolver) {
-
     val name = resolver.folderDisplayName(tree)
 
     value =
@@ -105,7 +101,6 @@ private fun customFolder(folder: Destination.Folder): FolderItem {
 }
 
 private fun localFolder(tree: Uri): FolderItem? {
-
   val path = tree.primaryStoragePath() ?: return null
 
   if (path == Environment.DIRECTORY_DOWNLOADS) {
@@ -121,7 +116,6 @@ private fun localFolder(tree: Uri): FolderItem? {
 
 @Composable
 private fun FolderOption(item: FolderItem, checked: Boolean, onClick: () -> Unit) {
-
   DialogOption(
     label = item.title,
     active = checked,

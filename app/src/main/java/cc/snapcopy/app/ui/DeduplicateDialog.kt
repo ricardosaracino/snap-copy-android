@@ -20,16 +20,15 @@ internal fun DeduplicateDialog(
   onCancel: () -> Unit,
   onAccess: (Cleanup.Access) -> Unit,
 ) {
-
   val page = when (cleanup) {
     is Cleanup.Access -> accessPage(cleanup, { onAccess(cleanup) }, onCancel)
     is Cleanup.Choose -> orderPage(cleanup.destination, onScan, onCancel)
     is Cleanup.Review -> reviewPage(cleanup.plan, onDelete, onCancel)
     is Cleanup.Working -> cleanupProgressPage(cleanup, onCancel)
     is Cleanup.Result -> DialogPage(cleanup.title, "Close", onCancel) {
-      Text(if (cleanup.deleted == 1) "1 file deleted." else "${cleanup.deleted} files deleted.")
+      Text("${fileCount(cleanup.deleted)} deleted.")
       if (cleanup.skipped > 0) {
-        Text(if (cleanup.skipped == 1) "1 file skipped." else "${cleanup.skipped} files skipped.")
+        Text("${fileCount(cleanup.skipped)} skipped.")
       }
       cleanup.detail?.let { Text(it) }
     }
@@ -42,7 +41,6 @@ private fun accessPage(
   onContinue: () -> Unit,
   onCancel: () -> Unit,
 ): DialogPage {
-
   val allFiles = request.required == CleanupAccess.ALL_FILES
   return DialogPage(
     title = if (allFiles) "Check all files in Downloads?" else "Allow folder access?",

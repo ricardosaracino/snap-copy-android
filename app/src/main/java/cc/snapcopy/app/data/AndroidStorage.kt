@@ -64,7 +64,6 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
 
   override suspend fun writable(destination: Destination): Boolean =
     withContext(Dispatchers.IO) {
-
       when (destination) {
         Destination.Downloads -> Build.VERSION.SDK_INT >= 29
 
@@ -74,7 +73,6 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
     }
 
   private fun writableTree(tree: Uri): Boolean {
-
     if (resolver.persistedUriPermissions.none { (it.uri == tree) && it.isWritePermission }) {
       return false
     }
@@ -85,11 +83,8 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
   }
 
   private fun releaseGrant(tree: Uri) {
-
     try {
-
       resolver.releasePersistableUriPermission(tree, grantFlags)
-
     } catch (_: RuntimeException) {
       // The grant can already be revoked or its provider removed during cleanup.
     }
@@ -97,7 +92,6 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
 
   override suspend fun remember(uri: String): Destination.Folder =
     withContext(Dispatchers.IO) {
-
       val tree = uri.toUri()
 
       val previous = (cleanupDestination as? Destination.Folder)?.uri
@@ -105,15 +99,12 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
       resolver.takePersistableUriPermission(tree, grantFlags)
 
       try {
-
         if (!writableTree(tree)) {
           throw IOException("Choose a folder that allows new files.")
         }
 
         saveLocation(uri, previous)
-
       } catch (error: Exception) {
-
         if (uri != previous) {
           releaseGrant(tree)
         }
@@ -131,7 +122,6 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
 
   @Suppress("UseKtx")
   private fun saveLocation(uri: String?, previous: String?) {
-
     val editor = preferences.edit().putString("tree", uri)
 
     // Release the previous grant only after the new location is on disk.
@@ -149,12 +139,10 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
     mime: String,
     requests: TransferRequests,
   ): Uri {
-
     val tree = folder.uri.toUri()
 
     val names =
       requests.folderNames(folder.uri) {
-
         val children =
           DocumentsContract.buildChildDocumentsUriUsingTree(
             tree,
@@ -180,6 +168,53 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
     }
   }
 
+  private fun createDownload(name: String, mime: String): Uri {
+    if (Build.VERSION.SDK_INT < 29) {
+      throw IOException("Choose a folder before saving on this device.")
+    }
+
+    val values = ContentValues().apply {
+      put(MediaStore.Downloads.DISPLAY_NAME, name)
+      put(MediaStore.Downloads.MIME_TYPE, mime)
+      put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/")
+      put(MediaStore.Downloads.IS_PENDING, 1)
+    }
+    val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    return resolver.insert(collection, values)
+      ?: throw IOException("Could not create a file in Downloads.")
+  }
+
+  private fun writeContents(
+    uri: Uri,
+    source: InputStream,
+    length: Long?,
+    requests: TransferRequests,
+    progress: (Long) -> Unit,
+  ) {
+    val output = resolver.openOutputStream(uri, "w")
+      ?: throw IOException("Could not open the output file.")
+
+    output.use {
+      val buffer = ByteArray(64 * 1024)
+      var bytes = 0L
+      while (true) {
+        requests.checkActive()
+        val count = source.read(buffer)
+        if (count == -1) break
+        if (length != null && count > length - bytes) {
+          throw IOException("The download exceeded the expected size.")
+        }
+        it.write(buffer, 0, count)
+        bytes += count
+        progress(bytes)
+      }
+      if (length != null && bytes != length) {
+        throw IOException("The download ended before the file was complete.")
+      }
+    }
+    requests.checkActive()
+  }
+
   override fun write(
     destination: Destination,
     name: String,
@@ -188,7 +223,6 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
     requests: TransferRequests,
     progress: (bytes: Long) -> Unit,
   ) {
-
     requests.checkActive()
 
     val mime =
@@ -196,89 +230,29 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
         .getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
         ?: "application/octet-stream"
 
-    val uri =
-      when (destination) {
-        is Destination.Folder -> createDocument(destination, name, mime, requests)
-        Destination.Downloads -> {
-          if (Build.VERSION.SDK_INT < 29) {
-            throw IOException("Choose a folder before saving on this device.")
-          }
-
-          val values =
-            ContentValues().apply {
-
-              put(MediaStore.Downloads.DISPLAY_NAME, name)
-
-              put(MediaStore.Downloads.MIME_TYPE, mime)
-
-              put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/")
-
-              put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-
-          resolver.insert(
-            MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-            values,
-          ) ?: throw IOException("Could not create a file in Downloads.")
-        }
-      }
+    val uri = when (destination) {
+      is Destination.Folder -> createDocument(destination, name, mime, requests)
+      Destination.Downloads -> createDownload(name, mime)
+    }
 
     try {
-
-      val output =
-        resolver.openOutputStream(uri, "w") ?: throw IOException("Could not open the output file.")
-
-      output.use {
-
-        val buffer = ByteArray(64 * 1024)
-
-        var bytes = 0L
-
-        while (true) {
-          requests.checkActive()
-
-          val count = source.read(buffer)
-
-          if (count == -1) {
-            break
-          }
-
-          if (length != null && count > length - bytes) {
-            throw IOException("The download exceeded the expected size.")
-          }
-
-          it.write(buffer, 0, count)
-          bytes += count
-          progress(bytes)
-        }
-
-        if ((length != null) && (bytes != length)) {
-          throw IOException("The download ended before the file was complete.")
-        }
-      }
-      requests.checkActive()
-
-      if (destination !is Destination.Folder && Build.VERSION.SDK_INT >= 29) {
+      writeContents(uri, source, length, requests, progress)
+      if (destination == Destination.Downloads && Build.VERSION.SDK_INT >= 29) {
         val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
 
         if (resolver.update(uri, values, null, null) != 1) {
           throw IOException("Could not finish saving the file.")
         }
       }
-
     } catch (error: Throwable) {
-
       try {
-
         if (destination is Destination.Folder) {
           requests.invalidateFolderNames()
           DocumentsContract.deleteDocument(resolver, uri)
         } else {
           resolver.delete(uri, null, null)
         }
-
       } catch (cleanup: Exception) {
-
         error.addSuppressed(cleanup)
       }
 
@@ -293,7 +267,6 @@ internal fun downloadsPickerStart(): Uri = DocumentsContract.buildDocumentUri(
 )
 
 private fun Destination.matchesFolder(tree: Uri): Boolean {
-
   if (this is Destination.Folder || !DocumentsContract.isTreeUri(tree)) return false
   if (tree.authority == "com.android.providers.downloads.documents") {
     return DocumentsContract.getTreeDocumentId(tree).trimEnd('/') == "downloads"
@@ -303,7 +276,6 @@ private fun Destination.matchesFolder(tree: Uri): Boolean {
 
 // Only the system external storage provider defines "primary:" document IDs.
 internal fun Uri.primaryStoragePath(): String? {
-
   if (authority != "com.android.externalstorage.documents" || !DocumentsContract.isTreeUri(this)) {
     return null
   }
@@ -328,39 +300,12 @@ private inline fun <T> ContentResolver.readColumn(
 
 internal suspend fun ContentResolver.folderDisplayName(tree: Uri): String? =
   withContext(Dispatchers.IO) {
-
     try {
-
       readColumn(root(tree), Document.COLUMN_DISPLAY_NAME) { column ->
         if (moveToFirst()) getString(column)?.takeIf { it.isNotBlank() } else null
       }
-
     } catch (_: RuntimeException) {
-
       // A saved provider or its permission may have disappeared since the folder was picked.
       null
     }
   }
-
-internal class FolderNames(val tree: String, private val existing: MutableSet<String>) {
-
-  private val nextSuffix = mutableMapOf<String, Int>()
-
-  // A failed creation must leave its name available for the next file in this batch.
-  fun <T> create(name: String, write: (String) -> T): T {
-
-    if (name !in existing) return write(name).also { existing.add(name) }
-
-    val extension = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
-    val stem = name.take(extension)
-    val suffix = name.drop(extension)
-    var number = nextSuffix[name] ?: 1
-    while ("$stem ($number)$suffix" in existing) number++
-
-    val candidate = "$stem ($number)$suffix"
-    return write(candidate).also {
-      existing.add(candidate)
-      nextSuffix[name] = number + 1
-    }
-  }
-}

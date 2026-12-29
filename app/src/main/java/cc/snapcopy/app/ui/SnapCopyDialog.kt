@@ -47,24 +47,7 @@ internal class DialogPage(
 )
 
 @Composable
-internal fun SnapCopyDialog(page: DialogPage) {
-
-  with(page) {
-    SnapCopyDialog(title, action, onAction, onCancel, enabled, properties, content)
-  }
-}
-
-@Composable
-internal fun SnapCopyDialog(
-  title: String,
-  action: String,
-  onAction: () -> Unit,
-  onCancel: (() -> Unit)? = null,
-  enabled: Boolean = true,
-  properties: DialogProperties = DialogProperties(),
-  content: @Composable () -> Unit,
-) {
-
+internal fun SnapCopyDialog(page: DialogPage) = with(page) {
   AlertDialog(
     onDismissRequest = onCancel ?: onAction,
     properties = properties,
@@ -99,12 +82,11 @@ internal fun SnapCopyDialog(
 @Composable
 internal fun <T : Any> ChoiceDialog(
   title: String,
-  current: T? = null,
+  current: T,
   onContinue: (T) -> Unit,
   onCancel: () -> Unit,
   content: @Composable (choice: T?, select: (T) -> Unit) -> Unit,
 ) {
-
   SnapCopyDialog(choicePage(title, current, onContinue, onCancel, content))
 }
 
@@ -116,7 +98,6 @@ internal fun <T : Any> choicePage(
   onCancel: () -> Unit,
   content: @Composable (choice: T?, select: (T) -> Unit) -> Unit,
 ): DialogPage {
-
   var choice by rememberSaveable(current) { mutableStateOf(current) }
 
   return DialogPage(
@@ -138,7 +119,6 @@ internal fun DialogOption(
   icon: Int,
   onClick: () -> Unit,
 ) {
-
   val colors = MaterialTheme.colorScheme
   Surface(
     onClick = onClick,
@@ -180,7 +160,6 @@ internal fun ProgressDialog(
   onCancel: () -> Unit,
   content: @Composable () -> Unit,
 ) {
-
   SnapCopyDialog(progressPage(title, cancelling, onCancel, content))
 }
 
@@ -201,7 +180,6 @@ internal fun progressPage(
 
 @Composable
 internal fun DialogProgress(fraction: Float? = null) {
-
   val bar = Modifier.fillMaxWidth().height(6.dp)
   if (fraction == null) {
     LinearProgressIndicator(modifier = bar)

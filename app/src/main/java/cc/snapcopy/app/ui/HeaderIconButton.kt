@@ -28,7 +28,6 @@ internal fun BoxScope.HeaderBackButton(
   enabled: Boolean = true,
   contentDescription: String = "Back",
 ) {
-
   HeaderIconButton(
     icon = R.drawable.ic_back,
     contentDescription = contentDescription,
@@ -43,11 +42,10 @@ internal fun HeaderIconButton(
   @DrawableRes icon: Int,
   contentDescription: String,
   onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-  enabled: Boolean = true,
+  modifier: Modifier,
+  enabled: Boolean,
   menu: @Composable () -> Unit = {},
 ) {
-
   Box(
     modifier
       .windowInsetsPadding(

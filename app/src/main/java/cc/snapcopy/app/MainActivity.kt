@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
@@ -38,8 +39,11 @@ import cc.snapcopy.app.data.SecureApi
 import cc.snapcopy.app.data.StandardApi
 import cc.snapcopy.app.data.TransferLink
 import cc.snapcopy.app.data.downloadsPickerStart
+import cc.snapcopy.app.data.isUploadPath
 import cc.snapcopy.app.data.transferLink
+import cc.snapcopy.app.data.uploadFile
 import cc.snapcopy.app.ui.DeduplicateDialog
+import cc.snapcopy.app.ui.GalleryDialog
 import cc.snapcopy.app.ui.PrivacyDialog
 import cc.snapcopy.app.ui.SaveLocationDialog
 import cc.snapcopy.app.ui.SnapCopyScreen
@@ -49,13 +53,6 @@ import cc.snapcopy.app.ui.TransferKeyDialog
 import cc.snapcopy.app.ui.clearGalleryOnOpen
 import cc.snapcopy.app.ui.useSystemColors
 
-private enum class GalleryDialog {
-
-  THEME,
-  FOLDER,
-  PRIVACY,
-}
-
 class MainActivity : ComponentActivity() {
 
   private var starts by mutableIntStateOf(0)
@@ -63,11 +60,8 @@ class MainActivity : ComponentActivity() {
   private var openingChildActivity = false
 
   private val model by viewModels<GalleryViewModel> {
-
     viewModelFactory {
-
       initializer {
-
         val storage = AndroidStorage(applicationContext)
 
         GalleryViewModel(StandardApi(storage), storage, { id -> SecureApi(id, storage) })
@@ -76,7 +70,6 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
-
     super.onCreate(savedInstanceState)
 
     // Keep Android from previewing the previous transfer before our first frame.
@@ -100,11 +93,9 @@ class MainActivity : ComponentActivity() {
     }
 
     setContent {
-
       var systemColors by remember { mutableStateOf(useSystemColors) }
 
       SnapCopyTheme(systemColors) {
-
         // The status bar always sits on the dark cover, even with a light gallery.
         val lightBackground = MaterialTheme.colorScheme.background.luminance() > .5f
         LaunchedEffect(lightBackground) {
@@ -126,11 +117,12 @@ class MainActivity : ComponentActivity() {
 
         val camera =
           rememberLauncherForActivityResult(StartActivityForResult()) { result ->
-
             scanOpen = false
 
             if (result.resultCode == RESULT_OK) {
-              transferLink(result.data?.getStringExtra(SCANNED_LINK))?.let(model::open)
+              val scanned = result.data?.getStringExtra(SCANNED_LINK)
+              result.data?.removeExtra(SCANNED_LINK)
+              transferLink(scanned)?.let(model::open)
             }
           }
 
@@ -141,9 +133,13 @@ class MainActivity : ComponentActivity() {
 
         val picker =
           rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
-
             model.folderPicked(uri?.toString())
           }
+
+        val documents = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
+          val resolver = applicationContext.contentResolver
+          model.sender.picked(uris.distinct().map { uri -> { resolver.uploadFile(uri) } })
+        }
 
         val cleanupAccess = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
           val uri = if (result.resultCode == RESULT_OK) result.data?.data else null
@@ -151,10 +147,9 @@ class MainActivity : ComponentActivity() {
         }
 
         LaunchedEffect(state.launchPicker) {
-
           if (state.launchPicker) {
             model.pickerLaunched()
-            launchStorageActivity(model::pickerUnavailable) {
+            launchSystemActivity(model::pickerUnavailable) {
               picker.openChild((model.currentDestination as? Destination.Folder)?.uri?.toUri())
             }
           }
@@ -163,27 +158,32 @@ class MainActivity : ComponentActivity() {
         SnapCopyScreen(
           state = state,
           onBack = {
-
-            if (!model.state.value.locked) {
+            if (state.send != null) {
+              model.home()
+            } else if (!model.state.value.locked) {
               finish()
             }
           },
           onToggle = model::toggle,
           onDownload = model::download,
-          onFolder = {
-
-            if (model.currentDestination == null) {
+          onOption = { option ->
+            if (option == GalleryDialog.FOLDER && model.currentDestination == null) {
               model.folder()
             } else {
-              dialog = GalleryDialog.FOLDER
+              dialog = option
             }
           },
           onDeduplicate = model::deduplicate,
-          onTheme = { dialog = GalleryDialog.THEME },
-          onPrivacy = { dialog = GalleryDialog.PRIVACY },
+          onChoose = {
+            if (model.sender.startPicker()) {
+              launchSystemActivity({ model.sender.picked(emptyList(), unavailable = true) }) {
+                documents.openChild(arrayOf("*/*"))
+              }
+            }
+          },
+          onUpload = model.sender::upload,
           onRelock = model::relock,
           onScan = {
-
             if (!scanOpen && !model.state.value.locked) {
               scanOpen = true
               camera.openChild(Intent(this, QrCameraActivity::class.java))
@@ -198,8 +198,13 @@ class MainActivity : ComponentActivity() {
 
         state.keyPrompt?.takeUnless { state.locked }?.let { prompt ->
           // Discard even a partially entered key when the app is reopened.
-          key(state.id, starts) {
-            TransferKeyDialog(prompt, onUnlock = model::unlock, onCancel = model::dismissKey)
+          key(state.id, state.send?.creatingKey, starts) {
+            TransferKeyDialog(
+              prompt,
+              onUnlock = model::unlock,
+              onCancel = model::dismissKey,
+              creating = state.send?.creatingKey == true,
+            )
           }
         }
 
@@ -213,46 +218,45 @@ class MainActivity : ComponentActivity() {
           )
         }
 
-        if (dialog == GalleryDialog.THEME && !needsKey) {
-          ThemeDialog(
-            systemColors = systemColors,
-            onSelect = {
-              useSystemColors = it
-              systemColors = it
-              dialog = null
-            },
-            onDismiss = { dialog = null },
-          )
-        }
-
-        if (dialog == GalleryDialog.FOLDER && !needsKey) {
-          model.currentDestination?.let { current ->
-
-            SaveLocationDialog(
-              current = current,
-              onDismiss = { dialog = null },
-              onDownloads = model::useDownloads,
-              onBrowse = model::folder,
+        if (!needsKey) {
+          val dismiss = { dialog = null }
+          when (dialog) {
+            GalleryDialog.THEME -> ThemeDialog(
+              systemColors = systemColors,
+              onSelect = {
+                useSystemColors = it
+                systemColors = it
+                dismiss()
+              },
+              onDismiss = dismiss,
             )
-          }
-        }
 
-        if (dialog == GalleryDialog.PRIVACY && !needsKey) {
-          PrivacyDialog(
-            clearGallery = clearGalleryOnOpen,
-            onSelect = {
-              clearGalleryOnOpen = it
-              dialog = null
-            },
-            onDismiss = { dialog = null },
-          )
+            GalleryDialog.FOLDER -> model.currentDestination?.let { current ->
+              SaveLocationDialog(
+                current = current,
+                onDismiss = dismiss,
+                onDownloads = model::useDownloads,
+                onBrowse = model::folder,
+              )
+            }
+
+            GalleryDialog.PRIVACY -> PrivacyDialog(
+              clearGallery = clearGalleryOnOpen,
+              onSelect = {
+                clearGalleryOnOpen = it
+                dismiss()
+              },
+              onDismiss = dismiss,
+            )
+
+            null -> Unit
+          }
         }
       }
     }
   }
 
   private fun <I> ActivityResultLauncher<I>.openChild(input: I) {
-
     launch(input)
     openingChildActivity = true
   }
@@ -261,8 +265,7 @@ class MainActivity : ComponentActivity() {
     access: CleanupAccess,
     launcher: ActivityResultLauncher<Intent>,
   ) {
-
-    launchStorageActivity(model::cleanupAccessUnavailable) {
+    launchSystemActivity(model::cleanupAccessUnavailable) {
       if (access == CleanupAccess.ALL_FILES && Build.VERSION.SDK_INT >= 30) {
         val action = Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION
         try {
@@ -277,19 +280,7 @@ class MainActivity : ComponentActivity() {
     }
   }
 
-  private inline fun launchStorageActivity(onUnavailable: () -> Unit, launch: () -> Unit) {
-
-    try {
-      launch()
-    } catch (_: ActivityNotFoundException) {
-      onUnavailable()
-    } catch (_: SecurityException) {
-      onUnavailable()
-    }
-  }
-
   override fun onStart() {
-
     model.onForeground(showSplash = starts > 0)
     starts++
 
@@ -297,13 +288,11 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun onResume() {
-
     super.onResume()
     openingChildActivity = false
   }
 
   override fun onStop() {
-
     // The scanner, folder picker and access settings are part of the current transfer.
     if (!isChangingConfigurations && !openingChildActivity) {
       model.onBackground(clearGallery = clearGalleryOnOpen)
@@ -312,8 +301,7 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun onSaveInstanceState(outState: Bundle) {
-
-    if (!clearGalleryOnOpen) {
+    if (!clearGalleryOnOpen && model.state.value.send == null) {
       outState.putString("transferId", model.state.value.id)
       outState.putBoolean("secureTransfer", model.state.value.secure)
     }
@@ -322,7 +310,6 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun onNewIntent(intent: Intent) {
-
     super.onNewIntent(intent)
 
     setIntent(intent)
@@ -331,10 +318,26 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun handle(intent: Intent) {
-
     val fromHistory = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
-    if (intent.action == Intent.ACTION_VIEW && !(fromHistory && clearGalleryOnOpen)) {
-      transferLink(intent.dataString)?.let(model::open)
+    if (intent.action != Intent.ACTION_VIEW) return
+    val link = transferLink(intent.dataString)
+    val sending = intent.data?.path?.isUploadPath() == true
+    if (sending) intent.data = null
+    if (fromHistory && (sending || clearGalleryOnOpen)) return
+    if (link != null) {
+      model.open(link)
+    } else if (sending) {
+      model.incompleteLink()
     }
+  }
+}
+
+internal inline fun launchSystemActivity(onUnavailable: () -> Unit, launch: () -> Unit) {
+  try {
+    launch()
+  } catch (_: ActivityNotFoundException) {
+    onUnavailable()
+  } catch (_: SecurityException) {
+    onUnavailable()
   }
 }

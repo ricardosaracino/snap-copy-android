@@ -12,14 +12,38 @@ import cc.snapcopy.app.GalleryState
 import cc.snapcopy.app.KeyPrompt
 import cc.snapcopy.app.R
 import cc.snapcopy.app.SaveResult
+import cc.snapcopy.app.SendState
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.TransferFile
 import coil3.annotation.ExperimentalCoilApi
 import coil3.asImage
 import coil3.compose.AsyncImagePreviewHandler
 import coil3.compose.LocalAsyncImagePreviewHandler
+import java.time.LocalDate
+import java.time.ZoneId
 
 private const val phone = "spec:width=432dp,height=768dp,dpi=420"
+
+private val deadline = LocalDate.now().atTime(16, 32, 51).atZone(ZoneId.systemDefault()).toInstant()
+
+@Preview(name = "Review uploads", device = phone)
+@Composable
+private fun ReviewUploadsPreview() {
+  PreviewScreen(photoTransfer().copy(send = SendState(deadline)))
+}
+
+@Preview(name = "Set transfer key", device = phone)
+@Composable
+private fun SetTransferKeyPreview() {
+  PreviewScreen(
+    GalleryState(
+      id = "preview",
+      secure = true,
+      keyPrompt = KeyPrompt(),
+      send = SendState(deadline, creatingKey = true),
+    ),
+  )
+}
 
 @Preview(name = "Home", device = phone)
 @Composable
@@ -36,7 +60,6 @@ private fun SelectFilesPreview() {
 @Preview(name = "Download complete", device = phone)
 @Composable
 private fun DownloadCompletePreview() {
-
   val transfer = photoTransfer()
   PreviewScreen(
     transfer.copy(
@@ -55,7 +78,6 @@ private fun TransferKeyPreview() {
 @Preview(name = "Transfer gallery", device = phone)
 @Composable
 private fun TransferGalleryPreview() {
-
   val photos = samplePhotos()
   val files = listOf(
     TransferFile("visit-notes", "Visit notes.txt", 248, null),
@@ -107,7 +129,6 @@ private fun PrivacyPreview() {
 
 @Composable
 private fun photoTransfer(): GalleryState {
-
   val photos = samplePhotos()
   return GalleryState(
     id = "preview",
@@ -119,10 +140,8 @@ private fun photoTransfer(): GalleryState {
 
 @Composable
 private fun samplePhotos(): List<TransferFile> {
-
   val context = LocalContext.current
   return remember(context) {
-
     fun photo(name: String, resource: Int) =
       TransferFile(
         slug = resource.toString(),
@@ -145,14 +164,11 @@ private fun samplePhotos(): List<TransferFile> {
 @OptIn(ExperimentalCoilApi::class)
 @Composable
 private fun PreviewScreen(state: GalleryState, dialog: @Composable () -> Unit = {}) {
-
   val resources = LocalResources.current
 
   val imageHandler =
     remember(resources) {
-
       AsyncImagePreviewHandler { request ->
-
         val resource = request.data.toString().substringAfterLast('/').toInt()
 
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -175,15 +191,13 @@ private fun PreviewScreen(state: GalleryState, dialog: @Composable () -> Unit = 
     }
 
   CompositionLocalProvider(LocalAsyncImagePreviewHandler provides imageHandler) {
-
     SnapCopyTheme {
-
       SnapCopyScreen(
         state = state,
         onBack = {},
         onToggle = {},
         onDownload = {},
-        onFolder = {},
+        onOption = {},
         onScan = {},
         onCancel = {},
         onRetryList = {},
@@ -191,7 +205,10 @@ private fun PreviewScreen(state: GalleryState, dialog: @Composable () -> Unit = 
         onDismissNotice = {},
       )
 
-      state.keyPrompt?.let { TransferKeyDialog(it, onUnlock = {}, onCancel = {}) }
+      state.keyPrompt?.let {
+        val creating = state.send?.creatingKey == true
+        TransferKeyDialog(it, onUnlock = {}, onCancel = {}, creating = creating)
+      }
       state.cleanup?.let {
         DeduplicateDialog(it, onScan = {}, onDelete = {}, onCancel = {}, onAccess = {})
       }

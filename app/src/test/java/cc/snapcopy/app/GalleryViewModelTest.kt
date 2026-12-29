@@ -136,6 +136,14 @@ class GalleryViewModelTest {
         }
     }
 
+    private fun unlockedGallery(session: Secure): GalleryViewModel {
+        val gallery = GalleryViewModel(api, folders, { session }) { now }
+        gallery.open(TransferLink("one", secure = true))
+        gallery.unlock("correct")
+        dispatcher.scheduler.runCurrent()
+        return gallery
+    }
+
     @Test
     fun secureLinkRequiresLocalUnlockAndNeverUsesStandardRequests() {
         val sessions = mutableListOf<Secure>()
@@ -193,11 +201,8 @@ class GalleryViewModelTest {
     @Test
     fun clearOnOpenDropsSecureSessionsAndPendingKeyPrompts() {
         val session = Secure()
-        val secure = GalleryViewModel(api, folders, { session }) { now }
+        val secure = unlockedGallery(session)
         val link = TransferLink("one", secure = true)
-        secure.open(link)
-        secure.unlock("correct")
-        dispatcher.scheduler.runCurrent()
         secure.onBackground(clearGallery = true)
         assertTrue(session.closed)
         secure.onForeground()
@@ -211,10 +216,7 @@ class GalleryViewModelTest {
     @Test
     fun clearOnOpenLetsASecureSaveFinishWithoutReshowingItsGallery() {
         val session = Secure()
-        val secure = GalleryViewModel(api, folders, { session }) { now }
-        secure.open(TransferLink("one", secure = true))
-        secure.unlock("correct")
-        dispatcher.scheduler.runCurrent()
+        val secure = unlockedGallery(session)
         pauseOn = files.first().slug
         secure.download()
         dispatcher.scheduler.runCurrent()
@@ -295,10 +297,7 @@ class GalleryViewModelTest {
     @Test
     fun backgroundHidesTheSecureGalleryUntilAnActiveDownloadFinishesAndRelocks() {
         val session = Secure()
-        val secure = GalleryViewModel(api, folders, { session }) { now }
-        secure.open(TransferLink("one", secure = true))
-        secure.unlock("correct")
-        dispatcher.scheduler.runCurrent()
+        val secure = unlockedGallery(session)
         pauseOn = files.first().slug
         secure.download()
         dispatcher.scheduler.runCurrent()
@@ -317,10 +316,7 @@ class GalleryViewModelTest {
     @Test
     fun backgroundClearsTheSessionEvenWhenDuplicateCleanupIsOpen() {
         val session = Secure()
-        val secure = GalleryViewModel(api, folders, { session }) { now }
-        secure.open(TransferLink("one", secure = true))
-        secure.unlock("correct")
-        dispatcher.scheduler.runCurrent()
+        val secure = unlockedGallery(session)
         secure.deduplicate()
         secure.onBackground(clearGallery = false)
         assertTrue(session.closed)
@@ -816,6 +812,20 @@ class GalleryViewModelTest {
         assertEquals(1, model.state.value.ignoredCount)
         assertEquals(listOf("a", "b"), attempts)
         assertFalse(model.state.value.locked)
+    }
+
+    @Test
+    fun newSelectionsTakePriorityOverUploadRetriesOnly() {
+        val selection = GalleryState(
+            files = files,
+            selected = setOf("b"),
+            results = mapOf("a" to SaveResult.Failed("Try again")),
+        )
+        val sending = selection.copy(send = SendState())
+        assertTrue(selection.retryFailed)
+        assertFalse(sending.retryFailed)
+        assertEquals(listOf(files[1]), sending.batchTargets(sending.retryFailed))
+        assertTrue(sending.copy(selected = emptySet()).retryFailed)
     }
 
     @Test

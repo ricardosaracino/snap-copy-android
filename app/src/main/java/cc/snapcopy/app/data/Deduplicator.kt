@@ -59,7 +59,6 @@ class Deduplicator internal constructor(
     order: DeleteOrder,
     progress: (checked: Int, total: Int) -> Unit,
   ): DuplicatePlan = withContext(io) {
-
     val seen = hashSetOf<String>()
     val bySize = mutableMapOf<Long, MutableList<SavedFile>>()
     var skipped = 0
@@ -118,7 +117,6 @@ class Deduplicator internal constructor(
     plan: DuplicatePlan,
     progress: (checked: Int, deleted: Int) -> Unit,
   ): Int = withContext(io) {
-
     // Only consider the confirmed pairs that still belong to this folder.
     val current = storage.list(plan.destination).associateBy(SavedFile::uri)
     val hasher = FileHasher(compare = true)
@@ -156,7 +154,6 @@ class Deduplicator internal constructor(
     private val digest = MessageDigest.getInstance("SHA-256")
 
     suspend fun fingerprint(source: InputStream, size: Long, copy: InputStream? = null): String? {
-
       val input = DataInputStream(source)
       val other = copy?.let(::DataInputStream)
       // A previous stream may have failed or differed halfway through a file.

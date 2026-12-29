@@ -31,24 +31,16 @@ import kotlinx.coroutines.asExecutor
 
 @Composable
 internal fun QrCameraPreview(onCodes: (List<String>) -> Unit, onError: () -> Unit) {
-
   val context = LocalContext.current
-
   val owner = LocalLifecycleOwner.current
-
   val latestCodes by rememberUpdatedState(onCodes)
-
   val latestError by rememberUpdatedState(onError)
 
   val controller =
     remember(context) {
-
       try {
-
         LifecycleCameraController(context)
-
       } catch (error: RuntimeException) {
-
         Log.w("SnapCopyCamera", "Could not initialize camera", error)
         null
       }
@@ -63,9 +55,7 @@ internal fun QrCameraPreview(onCodes: (List<String>) -> Unit, onError: () -> Uni
   AndroidView(
     modifier = Modifier.fillMaxSize(),
     factory = {
-
       PreviewView(it).apply {
-
         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
 
         this.controller = controller
@@ -75,7 +65,6 @@ internal fun QrCameraPreview(onCodes: (List<String>) -> Unit, onError: () -> Uni
   )
 
   DisposableEffect(controller, owner) {
-
     val executor = ContextCompat.getMainExecutor(context)
 
     var scanner: BarcodeScanner? = null
@@ -84,9 +73,7 @@ internal fun QrCameraPreview(onCodes: (List<String>) -> Unit, onError: () -> Uni
 
     val observer =
       Observer<CameraState> { state ->
-
         state.error?.let {
-
           Log.w("SnapCopyCamera", "Camera error code: ${it.code}", it.cause)
 
           latestError()
@@ -97,10 +84,8 @@ internal fun QrCameraPreview(onCodes: (List<String>) -> Unit, onError: () -> Uni
 
     initialized.addListener(
       {
-
         if (!disposed) {
           try {
-
             initialized.get()
 
             val decoder =
@@ -123,7 +108,6 @@ internal fun QrCameraPreview(onCodes: (List<String>) -> Unit, onError: () -> Uni
                 ImageAnalysis.COORDINATE_SYSTEM_ORIGINAL,
                 executor,
               ) { result ->
-
                 if (!disposed) {
                   val failure = result.getThrowable(decoder)
 
@@ -143,9 +127,7 @@ internal fun QrCameraPreview(onCodes: (List<String>) -> Unit, onError: () -> Uni
             controller.bindToLifecycle(owner)
             cameraState = controller.cameraInfo?.cameraState
             cameraState?.observe(owner, observer)
-
           } catch (error: Exception) {
-
             Log.w("SnapCopyCamera", "Could not start camera", error)
             latestError()
           }
@@ -155,7 +137,6 @@ internal fun QrCameraPreview(onCodes: (List<String>) -> Unit, onError: () -> Uni
     )
 
     onDispose {
-
       disposed = true
 
       cameraState?.removeObserver(observer)

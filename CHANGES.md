@@ -5,6 +5,26 @@
 ### Added
 
 - Document proposed Android features and their acceptance tests in the [implementation handoffs](handoffs/README.md).
+- Add Reverse Copy for Standard Copy and Secure Copy. Scan a private upload QR code or open its link, choose files and review the selection in the gallery before uploading. The gallery heading shows the sending mode above the file counts and deadline. Track progress, cancel and retry failed uploads.
+- Generate a six-word Secure Copy passphrase on the device or enter a key. Show or hide each field independently and require a matching confirmation before continuing.
+
+### Fixed
+
+- Hide the upload percentage after a file fails so later uploads don’t count the failed file as fully transferred. Keep the sent, failed and ignored counts visible.
+
+### Security
+
+- Keep write tokens out of saved screen state and API URLs. Encrypt Secure Copy filenames, originals and optional previews locally and confirm manifest publication before uploading.
+
+### Technical Changes
+
+- Check the computer’s private upload link and deadline through API 2.1.0. Stream selected documents to the existing transfer.
+- Add transfer, encryption, picker and UI regression tests and update the architecture, privacy documentation and screenshots.
+- Share progress tracking, retry rules, key validation and filename handling across transfers. Use the same option labels and dialog rendering throughout the gallery.
+- Simplify storage writes, consolidate test setup and cover partial upload failures, retry priority and filename fallbacks. Standardize Kotlin, Gradle and resource formatting.
+- Update AndroidX Activity Compose to 1.13.1, Core KTX to 1.20.0, JNA to 5.19.1 and the JSON-java test dependency to 20261213.
+- Document why duplicate cleanup in Downloads requires All files access on Android 11 and newer. Limit the lint exception to that permission and verify that saving files and checking a granted folder work without it.
+- Set the Android version to 2.1.0 (code 17).
 
 ## [2.0.4] - Draft
 

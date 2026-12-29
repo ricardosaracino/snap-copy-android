@@ -145,7 +145,7 @@ class GalleryDeviceTest {
                             screen.value = state.copy(selected = state.selected - key)
                         },
                         onDownload = {},
-                        onFolder = {},
+                        onOption = {},
                         onScan = {},
                         onCancel = {},
                         onRetryList = {},
@@ -202,7 +202,7 @@ class GalleryDeviceTest {
             SnapCopyTheme {
                 SnapCopyScreen(
                     state = screen.value,
-                    onBack = {}, onToggle = {}, onDownload = {}, onFolder = {}, onScan = {},
+                    onBack = {}, onToggle = {}, onDownload = {}, onOption = {}, onScan = {},
                     onCancel = {}, onRetryList = {}, onFailure = {},
                 ) {}
             }
@@ -246,7 +246,7 @@ class GalleryDeviceTest {
                     onBack = onBack,
                     onToggle = {},
                     onDownload = {},
-                    onFolder = {},
+                    onOption = {},
                     onScan = {},
                     onCancel = {},
                     onRetryList = onRefresh,
@@ -476,7 +476,7 @@ class GalleryDeviceTest {
                         onBack = {},
                         onToggle = {},
                         onDownload = {},
-                        onFolder = {},
+                        onOption = {},
                         onScan = {},
                         onCancel = {
                             cancelled = true

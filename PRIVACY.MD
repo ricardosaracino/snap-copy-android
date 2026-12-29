@@ -1,12 +1,20 @@
 # Snap Copy for Android Privacy Policy
 
-Last updated December 26, 2026
+Last updated December 28, 2026
 
-Snap Copy for Android, developed by Ricardo Saracino, lets you receive files from [Snap Copy](https://snapcopy.cc/) without an account.
+Snap Copy for Android, developed by Ricardo Saracino, lets you send and receive files with [Snap Copy](https://snapcopy.cc/) without an account.
 
 ## What the service receives
 
 The app uses HTTPS to fetch the file list and load previews as you browse. When you tap **Download**, it requests the selected files. The service receives your IP address, the transfer ID and the IDs of the files you request. Resuming a transfer or pulling down in the gallery can refresh the list.
+
+### Reverse Copy
+
+The app checks private upload links with the service. When you choose files, Android grants access to the documents you picked. Snap Copy reads their names, sizes and available previews for review. It sends selected files only when you tap **Upload** or retry a failed upload. A cloud provider may download documents to your device when you preview or send them.
+
+Standard Copy sends filenames and original contents. Secure Copy encrypts filenames, files and any previews on your device. It sends the encrypted transfer key and the information needed to unlock it with your separate key. **Generate passphrase** picks six random words on your device. Snap Copy never sends the key you enter or generate to the service.
+
+The QR code on your computer contains a private upload link. Anyone with that link can change or delete files until write access ends. Snap Copy keeps the write token and upload selection in memory and excludes them from saved screen state. Leaving the app with **Clear gallery on opening** cancels pending uploads. Files already uploaded remain subject to service retention.
 
 ### Standard Share
 

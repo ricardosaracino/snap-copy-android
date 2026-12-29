@@ -13,9 +13,6 @@ import java.io.DataInputStream
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
-// Each v2 key derivation needs 64 MiB. A cancelled native call can outlive its dialog.
-private val keyDerivation = Semaphore(1)
-
 interface SecureTransfers : Transfers, Closeable {
 
   val deadline: Instant
@@ -42,7 +39,6 @@ class SecureApi(
   private var clockOffset = 0L
 
   override fun received(response: Response) {
-
     val now = Instant.now()
     val server = response.headers.getDate("Date")?.toInstant()
     val expires = response.header("Transfer-Expires-At")?.let(Instant::parse)
@@ -61,7 +57,6 @@ class SecureApi(
   }
 
   override suspend fun unlock(secret: ByteArray, requests: TransferRequests) {
-
     try {
       check(keys == null)
       withContext(Dispatchers.IO) {
@@ -99,12 +94,10 @@ class SecureApi(
   }
 
   override fun checkAccess(id: String) {
-
     session(id)
   }
 
   private fun session(id: String): SecureKeys {
-
     verified((id == transferId) && (deadline > Instant.now()))
     return keys ?: throw InvalidSecureData()
   }
@@ -115,7 +108,6 @@ class SecureApi(
     file: JSONObject,
     expiresAt: Instant?,
   ): TransferFile {
-
     val stored = file.opt("size")
     verified(stored is Int || stored is Long)
     verified(file.opt("filename") == slug)
@@ -149,7 +141,6 @@ class SecureApi(
     requests: TransferRequests,
   ): ByteArray = previews.withPermit {
     withContext(Dispatchers.IO) {
-
       val session = session(transferId)
       verified(expiresAt > Instant.now())
 
@@ -178,7 +169,6 @@ class SecureApi(
     response: Response,
     requests: TransferRequests,
   ): Original {
-
     val session = session(id)
     val size = file.size ?: throw InvalidSecureData()
     val length = response.body.contentLength()
@@ -193,7 +183,6 @@ class SecureApi(
   }
 
   override fun close() {
-
     keys?.close()
     keys = null
   }

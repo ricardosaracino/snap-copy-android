@@ -20,6 +20,7 @@ import cc.snapcopy.app.data.SavedFile
 import cc.snapcopy.app.data.TransferRequests
 import cc.snapcopy.app.data.downloadsPickerStart
 import cc.snapcopy.app.data.folderDisplayName
+import cc.snapcopy.app.data.uploadFile
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +46,22 @@ import java.io.IOException
 class AndroidDuplicateStorageTest {
     private val context = RuntimeEnvironment.getApplication()
     private val storage = AndroidDuplicateStorage(context)
+
+    @Test
+    fun uploadPickerAcceptsReorderedMetadataAndUnknownLengthsWithoutOpeningFiles() {
+        provide("picked") { _, _, _, _ ->
+            MatrixCursor(arrayOf(Document.COLUMN_SIZE, Document.COLUMN_DISPLAY_NAME)).apply {
+                addRow(arrayOf(null, "../résumé.txt"))
+            }
+        }
+        val file = context.contentResolver.uploadFile(Uri.parse("content://picked/1")).file
+        assertEquals("résumé.txt", file.filename)
+        assertNull(file.size)
+        assertNull(file.thumbnailUrl)
+        assertThrows(IllegalArgumentException::class.java) {
+            context.contentResolver.uploadFile(Uri.parse("file:///private.txt"))
+        }
+    }
 
     @Implements(Environment::class)
     class DownloadsEnvironment : ShadowEnvironment() {
@@ -104,6 +121,7 @@ class AndroidDuplicateStorageTest {
         File(child, "nested.jpg").writeText("same")
 
         DownloadsEnvironment.granted = false
+        assertTrue(runBlocking { access.writable(root) })
         assertEquals(CleanupAccess.ALL_FILES, access.requiredCleanupAccess(root))
         assertThrows(SecurityException::class.java) { runBlocking { storage.list(root) } }
         DownloadsEnvironment.granted = true
@@ -144,7 +162,9 @@ class AndroidDuplicateStorageTest {
         val tree = DocumentsContract.buildTreeDocumentUri(start.authority!!, "primary:Download")
         runBlocking { access.grantCleanupFolder(folder, tree.toString()) }
         assertEquals(folder, access.current)
-        assertEquals(Destination.Folder(tree.toString()), AndroidStorage(context).cleanupDestination)
+        val grantedFolder = Destination.Folder(tree.toString())
+        assertEquals(grantedFolder, AndroidStorage(context).cleanupDestination)
+        assertNull(access.requiredCleanupAccess(grantedFolder))
         runBlocking { access.rememberDownloads() }
         assertFalse(context.contentResolver.persistedUriPermissions.any { it.uri == tree })
     }

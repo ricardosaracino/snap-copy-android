@@ -1,7 +1,7 @@
 package cc.snapcopy.app
 
 import cc.snapcopy.app.data.Destination
-import cc.snapcopy.app.data.FolderNames
+import cc.snapcopy.app.data.FileNames
 import cc.snapcopy.app.data.InvalidTransferException
 import cc.snapcopy.app.data.StandardApi
 import cc.snapcopy.app.data.TransferFile
@@ -105,7 +105,7 @@ class ContractTest {
     }
 
     @Test
-    fun namesPreserveUnicodeAndAvoidCollisions() {
+    fun namesPreserveUnicodeAndFallBackToSafeNames() {
         assertEquals(
             "café+1.jpg",
             outputFilename(
@@ -125,7 +125,14 @@ class ContractTest {
         )
         assertEquals("name.bin", outputFilename(null, "../name.bin"))
         assertEquals("download", outputFilename(null, ".."))
-        val names = FolderNames("tree", mutableSetOf("a.pdf", "a (1).pdf", ".notes"))
+        assertEquals("fallback.txt", outputFilename("filename*=UTF-8''..; filename=fallback.txt", "listed.txt"))
+        assertEquals("listed.txt", outputFilename("filename=.", "folder/listed.txt"))
+        assertEquals("a_b.txt", outputFilename(null, "folder\\a\u0000b.txt"))
+    }
+
+    @Test
+    fun nameCollisionsOnlyReserveSuccessfullyCreatedFiles() {
+        val names = FileNames(mutableSetOf("a.pdf", "a (1).pdf", ".notes"))
         assertEquals("a (2).pdf", names.create("a.pdf") { it })
         assertEquals(".notes (1)", names.create(".notes") { it })
         assertThrows(IOException::class.java) {

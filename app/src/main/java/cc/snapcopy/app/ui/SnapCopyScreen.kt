@@ -49,37 +49,37 @@ import cc.snapcopy.app.BatchProgress
 import cc.snapcopy.app.GalleryState
 import cc.snapcopy.app.R
 import cc.snapcopy.app.SaveResult
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
-fun SnapCopyScreen(
+internal fun SnapCopyScreen(
   state: GalleryState,
   onBack: () -> Unit,
   onToggle: (String) -> Unit,
   onDownload: (retryFailed: Boolean) -> Unit,
-  onFolder: () -> Unit,
+  onOption: (GalleryDialog) -> Unit,
   onScan: () -> Unit,
   onCancel: () -> Unit,
   onRetryList: () -> Unit,
   onFailure: (String) -> Unit,
   scanBusy: Boolean = false,
   onDeduplicate: () -> Unit = {},
-  onTheme: () -> Unit = {},
-  onPrivacy: () -> Unit = {},
   onRelock: () -> Unit = {},
+  onChoose: () -> Unit = {},
+  onUpload: () -> Unit = {},
   showToast: (String) -> Unit = rememberToast(),
   onDismissNotice: () -> Unit,
 ) {
-
+  val send = state.send
+  BackHandler(enabled = send != null, onBack = onBack)
   BackHandler(enabled = state.locked) {}
 
   val showGallery =
     state.id != null && !state.galleryHidden && !state.loading && state.listError == null
   val available = !state.locked && !scanBusy
-
-  val saved = remember(state.results) { state.results.values.count { it == SaveResult.Saved } }
-
-  val failed = state.results.size - saved
 
   // Only pulls and explicit retries request a confirmation. Foreground reloads stay quiet.
   var requestedRevision by rememberSaveable(state.id, state.secure, state.galleryHidden) {
@@ -109,7 +109,6 @@ fun SnapCopyScreen(
       .fillMaxSize()
       .background(MaterialTheme.colorScheme.background),
   ) {
-
     // Restore the scroll position when the splash gives way to the same transfer.
     val galleryState = key(state.id, state.secure, state.galleryHidden) {
       rememberSaveableStateHolder()
@@ -117,26 +116,28 @@ fun SnapCopyScreen(
 
     if (showGallery) {
       galleryState.SaveableStateProvider("gallery") {
+        val counts = remember(state.results, state.files.size, state.selected.size, send != null) {
+          state.gallerySummary()
+        }
 
-        val counts =
-          if (state.results.isNotEmpty()) {
-            saveSummary(saved, failed, state.ignoredCount)
-          } else {
-            val noun = if (state.files.size == 1) "file" else "files"
-            "${state.files.size} $noun · ${state.selected.size} selected"
+        val upload = remember(send?.deadline, state.secure) {
+          send?.deadline?.let {
+            val time = DateTimeFormatter.ofPattern("h:mm:ss\u202Fa", Locale.US)
+              .withZone(ZoneId.systemDefault()).format(it)
+            UploadHeader(
+              title = if (state.secure) "Send with Secure Copy" else "Send with Standard Copy",
+              deadline = "You can add files until $time.",
+            )
           }
+        }
 
         TransferGallery(
-          state.files,
-          state.selected,
-          state.results,
-          state.locked,
-          counts,
-          onToggle,
-          onFailure,
-          refreshing = state.refreshing,
-          listRevision = state.listRevision,
+          state = state,
+          counts = counts,
+          onToggle = onToggle,
+          onFailure = onFailure,
           onRefresh = requestRefresh,
+          upload = upload,
         )
       }
     } else {
@@ -144,15 +145,13 @@ fun SnapCopyScreen(
     }
 
     if (!state.galleryHidden) {
-      if (showGallery) {
+      if (showGallery || send != null) {
         HeaderBackButton(onClick = onBack, enabled = available)
       }
       GalleryOptions(
         enabled = available,
         folderEnabled = !state.loading,
-        onTheme = onTheme,
-        onFolder = onFolder,
-        onPrivacy = onPrivacy,
+        onSelect = onOption,
         modifier = Modifier.align(Alignment.TopEnd),
       )
     }
@@ -177,9 +176,9 @@ fun SnapCopyScreen(
         }
       }
 
-      val showLock = state.secure && !state.galleryHidden
-      val showDownload = showGallery && state.files.isNotEmpty()
-      val actionCount = 2 + (if (showLock) 1 else 0) + (if (showDownload) 1 else 0)
+      val showLock = state.secure && !state.galleryHidden && (send == null || showGallery)
+      val showTransfer = showGallery && state.files.isNotEmpty()
+      val actionCount = 2 + (if (showLock) 1 else 0) + (if (showTransfer) 1 else 0)
 
       FloatingControlSurface(Modifier.testTag("gallery-actions")) {
         Row(
@@ -194,40 +193,57 @@ fun SnapCopyScreen(
             PillAction(R.drawable.ic_lock, "Lock", available, onRelock)
           }
 
-          PillAction(
-            R.drawable.ic_deduplicate,
-            "Dedup",
-            available && !state.loading && !state.refreshing,
-            onDeduplicate,
-          )
+          if (send != null) {
+            PillAction(
+              R.drawable.ic_folder,
+              "Choose files",
+              available && showGallery && !state.refreshing,
+              onChoose,
+            )
+          } else {
+            PillAction(
+              R.drawable.ic_deduplicate,
+              "Dedup",
+              available && !state.loading && !state.refreshing,
+              onDeduplicate,
+            )
+          }
 
           PillAction(R.drawable.ic_qr_code, "Scan", available, onScan)
 
-          if (showDownload) {
-            val retry = failed > 0
+          if (showTransfer) {
+            val retry = remember(state.results, state.selected.isEmpty(), send != null) {
+              state.retryFailed
+            }
             PillAction(
-              if (retry) R.drawable.ic_retry else R.drawable.ic_download,
-              if (retry) "Retry failed" else "Download",
+              when {
+                retry -> R.drawable.ic_retry
+                send != null -> R.drawable.ic_upload
+                else -> R.drawable.ic_download
+              },
+              when {
+                retry -> "Retry failed"
+                send != null -> "Upload"
+                else -> "Download"
+              },
               available && !state.refreshing && (retry || state.selected.isNotEmpty()),
-            ) { onDownload(retry) }
+            ) { if (send == null) onDownload(retry) else onUpload() }
           }
         }
       }
     }
 
-    state.progress?.let { DownloadProgress(it, onCancel) }
+    state.progress?.let { TransferProgress(it, send != null, onCancel) }
 
     state.notice?.let { message ->
-      SnapCopyDialog("Snap Copy", "Close", onDismissNotice) { Text(message) }
+      SnapCopyDialog(DialogPage("Snap Copy", "Close", onDismissNotice) { Text(message) })
     }
   }
 }
 
 @Composable
 private fun TransferStatus(loading: Boolean, error: String?, onRetry: () -> Unit) {
-
   BoxWithConstraints(Modifier.fillMaxSize()) {
-
     val safeTop = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
 
     val showScanInstruction = !loading && error == null
@@ -242,7 +258,6 @@ private fun TransferStatus(loading: Boolean, error: String?, onRetry: () -> Unit
       }
 
     Column(Modifier.fillMaxSize()) {
-
       TransferCover(height = headerHeight, safeTop = safeTop)
 
       Box(
@@ -258,7 +273,6 @@ private fun TransferStatus(loading: Boolean, error: String?, onRetry: () -> Unit
             .padding(start = 24.dp, end = 24.dp, bottom = 64.dp),
         contentAlignment = if (showScanInstruction) Alignment.TopCenter else Alignment.Center,
       ) {
-
         if (loading) {
           CircularProgressIndicator(Modifier.size(24.dp))
         } else {
@@ -269,7 +283,6 @@ private fun TransferStatus(loading: Boolean, error: String?, onRetry: () -> Unit
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-
             Text(
               error ?: "Scan a Snap Copy QR code to open a transfer.",
               color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -288,16 +301,13 @@ private fun TransferStatus(loading: Boolean, error: String?, onRetry: () -> Unit
 
 @Composable
 private fun RowScope.PillAction(icon: Int, label: String, enabled: Boolean, action: () -> Unit) {
-
   TextButton(
     onClick = action,
     modifier = Modifier.weight(1f),
     enabled = enabled,
     contentPadding = PaddingValues(vertical = 3.dp),
   ) {
-
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-
       Icon(painterResource(icon), null, Modifier.size(23.dp))
 
       Text(
@@ -310,22 +320,29 @@ private fun RowScope.PillAction(icon: Int, label: String, enabled: Boolean, acti
   }
 }
 
-internal fun saveSummary(saved: Int, failed: Int, ignored: Int): String {
+internal fun fileCount(count: Int): String = if (count == 1) "1 file" else "$count files"
 
-  val noun = if (saved == 1) "file" else "files"
+private fun GalleryState.gallerySummary(): String {
+  if (results.isEmpty()) return "${fileCount(files.size)} · ${selected.size} selected"
 
-  return "$saved $noun saved · $failed failed · $ignored ignored"
+  val failed = results.values.count { it is SaveResult.Failed }
+  return saveSummary(results.size - failed, failed, ignoredCount, send != null)
+}
+
+private fun saveSummary(saved: Int, failed: Int, ignored: Int, sending: Boolean): String {
+  val action = if (sending) "sent" else "saved"
+  return "${fileCount(saved)} $action · $failed failed · $ignored ignored"
 }
 
 @Composable
-private fun DownloadProgress(progress: BatchProgress, cancel: () -> Unit) {
-
-  ProgressDialog("Downloading files", progress.cancelling, cancel) {
+private fun TransferProgress(progress: BatchProgress, sending: Boolean, cancel: () -> Unit) {
+  val action = if (sending) "Uploading" else "Downloading"
+  ProgressDialog("$action files", progress.cancelling, cancel) {
     KeepDownloadScreenAwake()
 
     Row(verticalAlignment = Alignment.CenterVertically) {
       Text(
-        saveSummary(progress.saved, progress.failed, progress.ignored),
+        saveSummary(progress.saved, progress.failed, progress.ignored, sending),
         modifier = Modifier.weight(1f),
       )
       progress.fraction?.let {
@@ -339,7 +356,7 @@ private fun DownloadProgress(progress: BatchProgress, cancel: () -> Unit) {
     }
     DialogProgress(progress.fraction)
     Text(
-      "Downloading keeps your phone awake while this app is open. " +
+      "$action keeps your phone awake while this app is open. " +
         "The screen dims after 30 seconds of inactivity. Touch to brighten.",
     )
   }

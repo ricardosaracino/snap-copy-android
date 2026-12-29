@@ -8,6 +8,7 @@ import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.FolderAccess
 import cc.snapcopy.app.data.InvalidSecureData
 import cc.snapcopy.app.data.InvalidTransferException
+import cc.snapcopy.app.data.ReverseApi
 import cc.snapcopy.app.data.SecureTransfers
 import cc.snapcopy.app.data.TransferFile
 import cc.snapcopy.app.data.TransferKeyMismatch
@@ -17,6 +18,7 @@ import cc.snapcopy.app.data.TransferUnavailable
 import cc.snapcopy.app.data.Transfers
 import cc.snapcopy.app.data.encodeTransferKey
 import cc.snapcopy.app.data.isExpired
+import cc.snapcopy.app.data.transferKeyLengthError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -41,20 +43,16 @@ class GalleryViewModel(
 
   val state = mutable.asStateFlow()
 
+  internal val sender = Sender(viewModelScope, mutable, ReverseApi(), ::openDeferredLink)
+
   private var listing: TransferRequests? = null
-
   private var saving: TransferRequests? = null
-
   private var cleanupJob: Job? = null
-
   private var session: SecureTransfers? = null
-
   private var expiryJob: Job? = null
 
   private var deferredLink: TransferLink? = null
-
   private var refreshAfterUnlock = false
-
   private var pickerFiles: List<TransferFile> = emptyList()
 
   val currentDestination
@@ -63,32 +61,52 @@ class GalleryViewModel(
   private fun transfers(secure: Boolean): Transfers =
     if (secure) requireNotNull(session) else standard
 
-  fun open(link: TransferLink) {
+  fun home() {
+    if (mutable.value.locked) return
+    sender.close()
+    clearSession()
+    mutable.value = GalleryState()
+  }
 
+  fun incompleteLink() {
+    if (!mutable.value.locked) {
+      mutable.update { it.copy(notice = "Incomplete upload link. Scan the QR code again.") }
+    }
+  }
+
+  private fun openDeferredLink() {
+    val next = deferredLink ?: return
+    deferredLink = null
+    open(next)
+  }
+
+  fun open(link: TransferLink) {
     val current = mutable.value
-    val changed = current.clearAfterSave || current.id != link.id || current.secure != link.secure
+    val changed = current.clearAfterSave || current.id != link.id ||
+      current.secure != link.secure || !sender.matchesGrant(link)
     if (current.locked) {
-      deferredLink = if (changed || (current.listError != null)) link else null
+      deferredLink = if (changed || current.listError != null) link else null
       return
     }
 
     if (!changed) {
-      if (current.listError != null) {
+      if (current.listError != null || current.send != null) {
         reload()
       }
       return
     }
 
-    if (link.secure) {
+    sender.close()
+    if (link.secure && link.grant == null) {
       showKeyPrompt(link.id)
-    } else {
-      clearSession()
-      load(link)
+      return
     }
+
+    clearSession()
+    if (link.grant == null) load(link) else sender.open(link)
   }
 
   private fun clearSession() {
-
     listing?.cancel()
     listing = null
     expiryJob?.cancel()
@@ -98,28 +116,28 @@ class GalleryViewModel(
   }
 
   fun dismissKey() {
-
-    if (mutable.value.keyPrompt != null && !mutable.value.locked) {
-      clearSession()
-      mutable.value = GalleryState()
-    }
+    if (mutable.value.keyPrompt != null) home()
   }
 
   fun relock() {
-
     val current = mutable.value
     if (!current.secure || current.locked) {
       return
     }
+    if (current.send != null) return sender.lock()
     showKeyPrompt(current.id ?: return)
   }
 
   fun onBackground(clearGallery: Boolean) {
-
     val current = mutable.value
     if (clearGallery) {
       deferredLink = null
       refreshAfterUnlock = false
+      sender.close()
+      if (current.send != null) {
+        mutable.value = GalleryState()
+        return
+      }
       if (current.progress != null || current.preparing) {
         // The batch still needs its targets and session. Hide them until it finishes.
         mutable.value = current.copy(clearAfterSave = true)
@@ -130,6 +148,10 @@ class GalleryViewModel(
       return
     }
 
+    if (current.send != null) {
+      if (current.secure && current.send.deadline != null) sender.lock()
+      return
+    }
     if (!current.secure) return
     val id = current.id ?: return
 
@@ -143,13 +165,11 @@ class GalleryViewModel(
   }
 
   private fun showKeyPrompt(id: String, cleanup: Cleanup? = null) {
-
     clearSession()
     mutable.value = GalleryState(id = id, secure = true, keyPrompt = KeyPrompt(), cleanup = cleanup)
   }
 
   fun unlock(value: String) {
-
     val current = mutable.value
     val id = current.id ?: return
     if (current.locked || current.keyPrompt?.busy != false) {
@@ -158,15 +178,15 @@ class GalleryViewModel(
 
     val secret = encodeTransferKey(value)
     if (secret == null) {
-      val message = "Use at least 4 characters and at most 1,024 UTF-8 bytes."
-      mutable.value = current.copy(keyPrompt = KeyPrompt(error = message))
+      mutable.value = current.copy(keyPrompt = KeyPrompt(error = transferKeyLengthError))
       return
     }
 
+    mutable.value = current.copy(keyPrompt = KeyPrompt(busy = true))
+    if (current.send != null) return sender.unlock(secret)
+
     val requests = TransferRequests()
     listing = requests
-    mutable.value = current.copy(keyPrompt = KeyPrompt(busy = true))
-
     viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
       var attempt: SecureTransfers? = null
       try {
@@ -209,7 +229,6 @@ class GalleryViewModel(
   }
 
   private fun scheduleExpiry() {
-
     val active = session ?: return
     expiryJob?.cancel()
     expiryJob = viewModelScope.launch {
@@ -228,8 +247,11 @@ class GalleryViewModel(
   }
 
   fun onForeground(showSplash: Boolean = true) {
-
     val current = mutable.value
+    if (current.send != null) {
+      if (!current.loading && current.listError == null) sender.checkLink()
+      return
+    }
     if (current.galleryHidden) {
       return
     }
@@ -252,8 +274,8 @@ class GalleryViewModel(
   }
 
   fun reload() {
-
     val current = mutable.value
+    if (current.send != null) return sender.checkLink()
 
     val id = current.id ?: return
 
@@ -276,7 +298,6 @@ class GalleryViewModel(
     if (none { it.isExpired(time) }) this else filterNot { it.isExpired(time) }
 
   private fun removeExpiredFiles(time: Instant = now()) {
-
     val current = mutable.value
     val remaining = current.files.unexpired(time)
     if (remaining !== current.files) {
@@ -285,11 +306,8 @@ class GalleryViewModel(
   }
 
   private fun load(link: TransferLink, keepGallery: Boolean = false) {
-
     val api = transfers(link.secure)
-
     val requests = TransferRequests()
-
     listing = requests
 
     mutable.value =
@@ -300,9 +318,7 @@ class GalleryViewModel(
       }
 
     viewModelScope.launch {
-
       try {
-
         val files = api.list(link.id, requests)
 
         if (listing === requests) {
@@ -314,13 +330,9 @@ class GalleryViewModel(
               .copy(loading = false, refreshing = false, listRevision = current.listRevision + 1)
           scheduleExpiry()
         }
-
       } catch (cancelled: CancellationException) {
-
         throw cancelled
-
       } catch (error: Exception) {
-
         if (listing === requests) {
           val reason = error.transferError()
 
@@ -332,9 +344,7 @@ class GalleryViewModel(
               mutable.value.copy(loading = false, listError = reason)
             }
         }
-
       } finally {
-
         if (listing === requests) {
           listing = null
         }
@@ -343,44 +353,23 @@ class GalleryViewModel(
   }
 
   fun toggle(key: String) {
-
     val current = mutable.value
 
-    if (
-      current.locked ||
-      (key in current.results) ||
-      current.files.none { (slug) -> slug == key }
-    ) {
-      return
-    }
+    if (current.locked || key in current.results || current.files.none { it.slug == key }) return
 
-    val selection =
-      if (key in current.selected) {
-        current.selected - key
-      } else {
-        current.selected + key
-      }
-
+    val selected = current.selected
+    val selection = if (key in selected) selected - key else selected + key
     mutable.value = current.copy(selected = selection)
   }
 
   fun folder() {
-
-    if (mutable.value.locked || mutable.value.loading) {
-      return
-    }
-
+    if (mutable.value.locked || mutable.value.loading) return
     mutable.update { it.copy(preparing = true, launchPicker = true, notice = null) }
   }
 
   fun useDownloads() {
-
-    if (mutable.value.locked || mutable.value.loading) {
-      return
-    }
-
+    if (mutable.value.locked || mutable.value.loading) return
     prepareFolder {
-
       folders.rememberDownloads()
 
       finished()
@@ -388,39 +377,30 @@ class GalleryViewModel(
   }
 
   private fun prepareFolder(action: suspend () -> Unit) {
-
     mutable.update { it.copy(preparing = true, notice = null) }
 
     viewModelScope.launch {
-
       try {
-
         action()
-
       } catch (cancelled: CancellationException) {
-
         throw cancelled
       } catch (error: Exception) {
-
         finished(error.message ?: "Couldn’t use this folder.")
       }
     }
   }
 
   fun pickerUnavailable() {
-
     pickerFiles = emptyList()
 
     finished("Couldn’t open the system folder picker on this device.")
   }
 
   fun pickerLaunched() {
-
     mutable.update { it.copy(launchPicker = false) }
   }
 
   fun folderPicked(uri: String?) {
-
     // Android can deliver the picker result to a new process. Keep the choice even
     // when the pending batch is gone, without starting a download in the new process.
     val current = mutable.value
@@ -442,7 +422,6 @@ class GalleryViewModel(
     }
 
     prepareFolder {
-
       val destination = folders.remember(uri)
 
       if (targets.isEmpty()) {
@@ -454,7 +433,6 @@ class GalleryViewModel(
   }
 
   fun deduplicate() {
-
     val current = mutable.value
 
     if (current.locked || current.loading || current.refreshing) {
@@ -474,7 +452,6 @@ class GalleryViewModel(
   }
 
   fun cleanupAccessReturned(uri: String?) {
-
     val request = mutable.value.cleanup as? Cleanup.Access ?: return
     // Settings doesn't return a grant result. Check Android's actual permission on return.
     runCleanup(Cleanup.Working(Cleanup.Operation.CHECK_ACCESS)) {
@@ -494,18 +471,15 @@ class GalleryViewModel(
   }
 
   fun cleanupAccessUnavailable() {
-
     if (mutable.value.cleanup is Cleanup.Access) {
       cleanupStopped("Couldn’t open Android’s access settings. No files were checked.")
     }
   }
 
   fun scanDuplicates(order: DeleteOrder) {
-
     val choice = mutable.value.cleanup as? Cleanup.Choose ?: return
 
     runCleanup(Cleanup.Working(Cleanup.Operation.SCAN)) {
-
       val plan = folders.deduplicator.scan(choice.destination, order) { checked, total ->
         updateCleanup { it.copy(checked = checked, total = total) }
       }
@@ -519,7 +493,6 @@ class GalleryViewModel(
   }
 
   fun deleteDuplicates() {
-
     val plan = (mutable.value.cleanup as? Cleanup.Review)?.plan ?: return
 
     if (folders.cleanupDestination != plan.destination) {
@@ -528,7 +501,6 @@ class GalleryViewModel(
     }
 
     runCleanup(Cleanup.Working(Cleanup.Operation.DELETE, total = plan.count)) {
-
       val deleted = folders.deduplicator.delete(plan) { checked, removed ->
         updateCleanup { it.copy(checked = checked, deleted = removed) }
       }
@@ -540,17 +512,14 @@ class GalleryViewModel(
 
   // Keep deferred links and refreshes waiting until the user closes the result.
   private fun showResult(result: Cleanup.Result) {
-
     mutable.update { it.copy(cleanup = result) }
   }
 
   private fun cleanupStopped(message: String) {
-
     showResult(Cleanup.Result("Cleanup stopped", deletedSoFar(), detail = message))
   }
 
   private fun runCleanup(initial: Cleanup.Working, action: suspend () -> Unit) {
-
     mutable.update { it.copy(cleanup = initial) }
 
     cleanupJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -576,7 +545,6 @@ class GalleryViewModel(
   private fun deletedSoFar(): Int = (mutable.value.cleanup as? Cleanup.Working)?.deleted ?: 0
 
   private fun updateCleanup(update: (Cleanup.Working) -> Cleanup.Working) {
-
     mutable.update { state ->
       val progress = state.cleanup as? Cleanup.Working ?: return@update state
       state.copy(cleanup = update(progress))
@@ -584,7 +552,6 @@ class GalleryViewModel(
   }
 
   fun cancelCleanup() {
-
     when (mutable.value.cleanup) {
       is Cleanup.Working -> {
         updateCleanup { it.copy(cancelling = true) }
@@ -596,32 +563,20 @@ class GalleryViewModel(
     }
   }
 
-  fun download(retryFailed: Boolean = mutable.value.hasFailures) {
-
-    if (mutable.value.locked || mutable.value.refreshing) {
-      return
-    }
+  fun download(retryFailed: Boolean = mutable.value.retryFailed) {
+    val state = mutable.value
+    if (state.send != null || state.locked || state.refreshing || state.id == null) return
 
     removeExpiredFiles()
 
-    val current = mutable.value
-
-    if (current.id == null) {
-      return
-    }
-
     // Keep the action the user tapped even if the last failed file just expired.
-    val targets = current.downloadTargets(retryFailed)
-
-    if (targets.isEmpty()) {
-      return
-    }
+    val targets = mutable.value.batchTargets(retryFailed)
+    if (targets.isEmpty()) return
 
     prepareFolder {
-
       val destination = folders.current
 
-      if ((destination == null) || !folders.writable(destination)) {
+      if (destination == null || !folders.writable(destination)) {
         pickerFiles = targets
         mutable.update { it.copy(launchPicker = true) }
       } else {
@@ -631,12 +586,10 @@ class GalleryViewModel(
   }
 
   private suspend fun runBatch(targets: List<TransferFile>, destination: Destination) {
-
     removeExpiredFiles()
 
     val current = mutable.value
-
-    val files = targets.filter { current.isPending(it) }
+    val files = targets.filter(current::isPending)
 
     if (files.isEmpty()) {
       finished()
@@ -647,43 +600,17 @@ class GalleryViewModel(
     val api = transfers(current.secure)
 
     val requests = TransferRequests()
-
     saving = requests
 
     val completed = mutableMapOf<String, SaveResult>()
-
-    var total = files.sumOf { (val size) -> size?.toDouble() ?: 0.0 }
-
-    var reliable = total > 0 && files.all { (val size) -> size != null }
-    var priorBytes = 0.0
-    var lastPercent = 0
-
-    fun reportProgress(received: Long) {
-
-      if (!reliable || total <= 0) {
-        return
-      }
-
-      val fraction = ((priorBytes + received) / total).coerceIn(0.0, 1.0).toFloat()
-      val percent = (fraction * 100).toInt()
-
-      if (percent != lastPercent) {
-        mutable.update { it.copy(progress = it.progress?.copy(fraction = fraction)) }
-        lastPercent = percent
-      }
+    val tracker = BatchProgressTracker(files) { fraction ->
+      mutable.update { it.copy(progress = it.progress?.copy(fraction = fraction)) }
     }
 
     // Keep existing failures until their replacements finish, including during a cancelled retry.
-    mutable.update {
-
-      it.copy(
-        preparing = false,
-        progress = BatchProgress(ignored = it.ignoredCount, fraction = if (reliable) 0f else null),
-      )
-    }
+    mutable.update { it.copy(preparing = false, progress = tracker.start(it.ignoredCount)) }
 
     try {
-
       for (file in files) {
         requests.checkActive()
 
@@ -694,47 +621,32 @@ class GalleryViewModel(
             removeExpiredFiles()
           }
 
-          total -= file.size ?: 0L
-          reportProgress(0L)
+          tracker.skip(file)
           continue
         }
 
-        val result =
-          try {
+        val result = try {
+          api.save(id, file, destination, requests, tracker::progress)
+          SaveResult.Saved
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (error: Exception) {
+          requests.checkActive()
+          SaveResult.Failed(error.message ?: "Couldn’t save this file.")
+        }
 
-            api.save(id, file, destination, requests, ::reportProgress)
-            priorBytes += file.size ?: 0L
-            SaveResult.Saved
-
-          } catch (error: CancellationException) {
-
-            throw error
-          } catch (error: Exception) {
-
-            requests.checkActive()
-            reliable = false
-            SaveResult.Failed(error.message ?: "Couldn’t save this file.")
-          }
-
+        tracker.complete(file, result)
         completed[file.slug] = result
         mutable.update {
-
           val progress = requireNotNull(it.progress)
-          val updated = when (result) {
-            SaveResult.Saved -> progress.copy(saved = progress.saved + 1)
-            is SaveResult.Failed -> progress.copy(failed = progress.failed + 1, fraction = null)
-          }
-          it.copy(progress = updated)
+          it.copy(progress = progress.completed(result))
         }
       }
-
     } catch (_: CancellationException) {
       // The writer has closed the active stream and removed its partial output.
     } finally {
-
       saving = null
       mutable.update {
-
         if (completed.isEmpty()) return@update it
         // Expiry removes a key from both selection and failures while a batch is running.
         val visible = completed.filterKeys { key -> key in it.selected || key in it.results }
@@ -748,7 +660,7 @@ class GalleryViewModel(
   }
 
   fun cancel() {
-
+    if (mutable.value.send != null) return sender.cancel()
     val requests = saving ?: return
 
     mutable.update { it.copy(progress = it.progress?.copy(cancelling = true)) }
@@ -757,7 +669,6 @@ class GalleryViewModel(
   }
 
   fun showFailure(key: String) {
-
     if (mutable.value.locked) {
       return
     }
@@ -768,15 +679,12 @@ class GalleryViewModel(
   }
 
   fun dismissNotice() {
-
     mutable.update { it.copy(notice = null) }
   }
 
   private fun finished(message: String? = null) {
-
     if (mutable.value.clearAfterSave) clearSession()
     mutable.update {
-
       if (it.clearAfterSave) return@update GalleryState(notice = message)
       it.copy(
         preparing = false,
@@ -787,29 +695,23 @@ class GalleryViewModel(
       )
     }
 
-    val next = deferredLink
-
     val shouldRefresh = refreshAfterUnlock
-
-    deferredLink = null
     refreshAfterUnlock = false
 
     if (mutable.value.keyPrompt != null && session != null) {
       relock()
     }
 
-    if (next != null) {
-      open(next)
+    if (deferredLink != null) {
+      openDeferredLink()
     } else {
       scheduleExpiry()
-      if (shouldRefresh) {
-        reload()
-      }
+      if (shouldRefresh) reload()
     }
   }
 
   override fun onCleared() {
-
+    sender.close()
     clearSession()
 
     saving?.cancel()

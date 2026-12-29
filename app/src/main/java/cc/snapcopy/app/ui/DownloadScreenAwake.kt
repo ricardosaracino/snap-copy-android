@@ -23,48 +23,39 @@ import kotlin.time.Duration.Companion.seconds
 
 @Composable
 internal fun KeepDownloadScreenAwake() {
-
   // Dialogs have their own window and receive input before the activity does.
   val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
 
   val lifecycle = LocalLifecycleOwner.current.lifecycle
 
   LaunchedEffect(window, lifecycle) {
-
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-
       keepDownloadScreenAwake(window)
     }
   }
 }
 
 internal suspend fun keepDownloadScreenAwake(window: Window): Nothing = coroutineScope {
-
   val originalBrightness = window.attributes.screenBrightness
-
   val alreadyKeptAwake = (window.attributes.flags and FLAG_KEEP_SCREEN_ON) != 0
-
   val originalCallback = checkNotNull(window.callback)
 
   var dimming: Job? = null
   var touching = false
 
   fun brightness(value: Float) {
-
     if (window.attributes.screenBrightness != value) {
       window.attributes = window.attributes.apply { screenBrightness = value }
     }
   }
 
   fun interacted() {
-
     dimming?.cancel()
 
     brightness(originalBrightness)
 
     if (!touching) {
       dimming = launch {
-
         delay(30.seconds)
 
         brightness(BRIGHTNESS_OVERRIDE_OFF)
@@ -76,7 +67,6 @@ internal suspend fun keepDownloadScreenAwake(window: Window): Nothing = coroutin
     object : Window.Callback by originalCallback {
 
       override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-
         touching =
           when (event.actionMasked) {
             MotionEvent.ACTION_UP,
@@ -93,14 +83,12 @@ internal suspend fun keepDownloadScreenAwake(window: Window): Nothing = coroutin
       }
 
       override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-
         interacted()
 
         return originalCallback.dispatchKeyEvent(event)
       }
 
       override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-
         interacted()
 
         return originalCallback.dispatchGenericMotionEvent(event)
@@ -118,14 +106,11 @@ internal suspend fun keepDownloadScreenAwake(window: Window): Nothing = coroutin
     }
 
   try {
-
     window.callback = callback
     window.addFlags(FLAG_KEEP_SCREEN_ON)
     interacted()
     awaitCancellation()
-
   } finally {
-
     dimming?.cancel()
 
     if (window.callback === callback) {

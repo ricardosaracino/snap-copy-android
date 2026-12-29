@@ -1,8 +1,16 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
 
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.CAMERA" />
-  <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
+  <!--
+    Android 11+ blocks folder grants for Download/. Only duplicate cleanup needs to scan
+    other apps’ unindexed files there. Google Play approval is still required.
+  -->
+  <uses-permission
+    android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+    tools:ignore="ScopedStorage" />
 
   <uses-feature
     android:name="android.hardware.camera"
@@ -42,6 +50,8 @@
         <data android:host="snapcopy.cc" />
         <data android:pathPrefix="/download/" />
         <data android:pathPrefix="/secure/download/" />
+        <data android:pathPrefix="/send/" />
+        <data android:pathPrefix="/secure/send/" />
       </intent-filter>
     </activity>
   </application>

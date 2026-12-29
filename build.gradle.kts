@@ -1,12 +1,9 @@
 buildscript {
-
   dependencies {
-
     classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.5.0")
 
     // Patched versions of transitive dependencies used by the Android build tools.
     constraints {
-
       add("classpath", "org.bouncycastle:bcpkix-jdk18on:1.87")
       add("classpath", "org.bouncycastle:bcprov-jdk18on:1.87")
       add("classpath", "com.google.guava:guava:33.8.0-jre")
@@ -18,7 +15,6 @@ buildscript {
 }
 
 plugins {
-
   id("com.android.application") version "9.5.3" apply false
   id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false
 }

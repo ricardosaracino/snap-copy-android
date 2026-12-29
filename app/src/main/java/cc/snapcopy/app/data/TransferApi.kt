@@ -44,48 +44,42 @@ class TransferRequests {
   private var active: Call? = null
 
   // A sequential batch only needs one directory listing, even for repeated filenames.
-  private var directory: FolderNames? = null
+  private class Directory(val tree: String, val names: FileNames)
 
-  internal fun folderNames(tree: String, load: () -> MutableSet<String>): FolderNames {
+  private var directory: Directory? = null
 
+  internal fun folderNames(tree: String, load: () -> MutableSet<String>): FileNames {
     val cached = directory
-    if (cached?.tree == tree) return cached
-    return FolderNames(tree, load()).also { directory = it }
+    if (cached?.tree == tree) return cached.names
+    val names = FileNames(load())
+    directory = Directory(tree, names)
+    return names
   }
 
   internal fun invalidateFolderNames() {
-
     directory = null
   }
 
   @Synchronized
   fun cancel() {
-
     cancelled = true
-
     active?.cancel()
   }
 
   fun checkActive() {
-
     if (cancelled) {
       throw CancellationException("Transfer cancelled")
     }
   }
 
   fun <T> execute(call: Call, read: (Response) -> T): T {
-
     synchronized(this) {
-
       checkActive()
-
       active = call
     }
 
     return try {
-
       call.execute().use { response ->
-
         checkActive()
 
         if (response.code == 404 || response.code == 410) {
@@ -97,15 +91,11 @@ class TransferRequests {
 
         read(response)
       }
-
     } catch (error: IOException) {
-
       checkActive()
 
       throw error
-
     } finally {
-
       synchronized(this) { active = null }
     }
   }
@@ -125,19 +115,16 @@ fun interface OriginalWriter {
 
 internal val apiBase = "https://snapcopy.cc/api/v2/".toHttpUrl()
 
+internal val transferHttp = OkHttpClient.Builder()
+  .followRedirects(followRedirects = false)
+  .readTimeout(30, TimeUnit.SECONDS)
+  .build()
+
 /** Both modes use the same HTTP, cancellation, progress and destination handling. */
 abstract class TransferApi(
   private val writer: OriginalWriter,
   protected val base: HttpUrl,
 ) : Transfers {
-
-  private companion object {
-
-    val http = OkHttpClient.Builder()
-      .followRedirects(followRedirects = false)
-      .readTimeout(30, TimeUnit.SECONDS)
-      .build()
-  }
 
   protected class Original(val name: String, val length: Long?, val input: InputStream)
 
@@ -166,43 +153,36 @@ abstract class TransferApi(
     slug: String? = null,
     read: (Response) -> T,
   ): T {
-
-    require(id.isTransferKey())
+    require(id.isTransferIdentifier())
 
     val url = base.newBuilder().addPathSegment(route).addPathSegment(id)
     if (slug != null) {
-      require(slug.isTransferKey())
+      require(slug.isTransferIdentifier())
       url.addPathSegment(slug)
     }
 
     val request = Request.Builder().url(url.build()).build()
-    return requests.execute(http.newCall(request)) { response ->
+    return requests.execute(transferHttp.newCall(request)) { response ->
       received(response)
       read(response)
     }
   }
 
   private fun JSONObject.expiry(): Instant? {
-
     val value = opt("expiresAt") as? String ?: return null
 
     return try {
-
       Instant.parse(value)
-
     } catch (_: DateTimeParseException) {
-
       null
     }
   }
 
   final override suspend fun list(id: String, requests: TransferRequests) =
     withContext(Dispatchers.IO) {
-
       checkAccess(id)
       get(requests, "download", id) { response ->
         try {
-
           val files = JSONObject(response.body.string()).getJSONArray("files")
           val slugs = HashSet<String>(files.length())
 
@@ -211,13 +191,12 @@ abstract class TransferApi(
             val file = files.getJSONObject(index)
             val slug = file.opt("slug") as? String
 
-            if (slug == null || !slug.isTransferKey() || !slugs.add(slug)) {
+            if (slug == null || !slug.isTransferIdentifier() || !slugs.add(slug)) {
               throw InvalidTransferException()
             }
 
             entry(id, slug, file, file.expiry())
           }
-
         } catch (error: JSONException) {
           throw InvalidTransferException(error)
         }
@@ -231,7 +210,6 @@ abstract class TransferApi(
     requests: TransferRequests,
     progress: (bytes: Long) -> Unit,
   ) = withContext(Dispatchers.IO) {
-
     checkAccess(id)
     get(requests, "download", id, file.slug) { response ->
       val content = original(id, file, response, requests)
