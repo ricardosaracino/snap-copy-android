@@ -2,12 +2,13 @@
 
 [Shared proposal](https://github.com/ricardosaracino/snap-copy-proposal) · [Roadmap](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/ROADMAP.md) · [All projects](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/handoffs/README.md) · [Acceptance tests](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/TESTING.md)
 
-Planning branch based on [main at 121d93c](https://github.com/ricardosaracino/snap-copy-android/tree/121d93c94bb751a8efb1e6c6f2e138be5440e83d). These briefs describe proposed work.
+The original proposals were based on [main at 121d93c](https://github.com/ricardosaracino/snap-copy-android/tree/121d93c94bb751a8efb1e6c6f2e138be5440e83d). These briefs describe proposed work.
 
-The existing app receives files. Add sending in stages, keep the Scan action and respect local storage permissions and privacy preferences. Kotlin file paths below are relative to `app/src/main/java/cc/snapcopy/app/`.
+Android 2.1 supports both [Reverse Copy uploads](../README.md#reverse-copy) and [receiving files](../README.md#receiving-files). The file UUID handoff covers both flows. Kotlin file paths below are relative to `app/src/main/java/cc/snapcopy/app/`.
 
 | Handoff                                       | Outcome                                                                                      | Test |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------- | ---- |
+| [File UUIDs](file-uuids.md)                   | Validate upload UUIDs and use file UUIDs for gallery rows, previews and downloads.           | DB   |
 | [Shared WebSockets](websockets.md)            | Keep one foreground connection for active Android subscriptions.                             | WS   |
 | [Reverse Copy](reverse-copy.md)               | Use Scan for both incoming download QR codes and outgoing phone transfers.                   | RC   |
 | [Live gallery](live-gallery.md)               | Refresh the gallery without changing the selection or losing download results.               | LG   |

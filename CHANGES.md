@@ -4,6 +4,7 @@
 
 ### Added
 
+- Document the [file UUID migration](handoffs/file-uuids.md) for Reverse Copy uploads, gallery selection and downloads.
 - Document proposed Android features and their acceptance tests in the [implementation handoffs](handoffs/README.md).
 - Add Reverse Copy for Standard Copy and Secure Copy. Scan a private upload QR code or open its link, choose files and review the selection in the gallery before uploading. The gallery heading shows the sending mode above the file counts and deadline. Track progress, cancel and retry failed uploads.
 - Generate a six-word Secure Copy passphrase on the device or enter a key. Show or hide each field independently and require a matching confirmation before continuing.

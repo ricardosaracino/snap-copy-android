@@ -199,6 +199,8 @@ adb shell am start -W -a android.intent.action.VIEW -d "https://snapcopy.cc/down
 adb shell am start -W -a android.intent.action.VIEW -d "https://snapcopy.cc/secure/download/TRANSFER_UUID" -n cc.snapcopy.app/.MainActivity
 ```
 
+The [file UUID handoff](handoffs/file-uuids.md) describes the planned API migration for sending and receiving. The following section covers the current v2 client.
+
 Uploads and downloads use [API v2](https://github.com/ricardosaracino/snap-copy-api/blob/main/openapi.yaml). For downloads, `TransferApi` handles requests, listing, cancellation and writing to the chosen destination. The link selects the client. Both download clients use the `slug` from the file list as the gallery key and pass it unchanged to the download endpoint. Secure Share decrypts the slug locally to display the filename. A failed secure request never falls back to Standard Share.
 
 | Link path | Client | API base |

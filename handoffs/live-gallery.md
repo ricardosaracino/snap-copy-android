@@ -6,7 +6,7 @@ Refresh the gallery without changing the selection or losing download results.
 
 Requires versioned snapshots and transfer events.
 
-Related handoffs — [Shared WebSockets](websockets.md)
+Related handoffs — [File UUIDs](file-uuids.md) · [Shared WebSockets](websockets.md)
 
 ## Integration points
 
@@ -14,7 +14,7 @@ Build on pull-to-refresh in `GalleryViewModel.kt`, `GalleryState.kt` and `ui/Tra
 
 ## Implementation
 
-1. Send manual and socket refreshes through one merge keyed by slug and revision. Preserve stable list keys for unchanged rows. Drop stale preview cache entries for replacements.
+1. Send manual and socket refreshes through one merge keyed by transfer and file UUID. Check the revision before reusing state. Preserve stable list keys for unchanged rows. Drop stale preview cache entries for replacements.
 2. Keep the current batch immutable. Announce additions without moving focus or scroll. Queue at most one follow-up refresh. Clear protected content on lock and resume under the existing privacy preference.
 
 ## Acceptance
