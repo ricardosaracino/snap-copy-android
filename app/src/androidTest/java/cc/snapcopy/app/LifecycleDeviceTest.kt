@@ -182,7 +182,7 @@ class LifecycleDeviceTest {
                 restored.download()
             }
             finish.complete(Unit)
-            withTimeout(10.seconds) { original.state.first { (val results) -> results[file.slug] == SaveResult.Saved } }
+            withTimeout(10.seconds) { original.state.first { (val results) -> results[file.key] == SaveResult.Saved } }
             assertEquals(1, calls.get())
         }
     }

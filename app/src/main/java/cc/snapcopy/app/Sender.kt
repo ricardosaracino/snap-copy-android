@@ -5,6 +5,7 @@ import cc.snapcopy.app.data.ReverseApi
 import cc.snapcopy.app.data.ReverseError
 import cc.snapcopy.app.data.SecureKeys
 import cc.snapcopy.app.data.SecureManifest
+import cc.snapcopy.app.data.TransferFile
 import cc.snapcopy.app.data.TransferKeyMismatch
 import cc.snapcopy.app.data.TransferLink
 import cc.snapcopy.app.data.TransferUnavailable
@@ -19,7 +20,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -37,7 +37,8 @@ internal class Sender(
   private var link: TransferLink? = null
   private var work: Job? = null
   private var expiry: Job? = null
-  private val files = linkedMapOf<String, UploadFile>()
+  private val files = mutableMapOf<String, UploadFile>()
+  private val sourceIds = mutableSetOf<String>()
   private var keys: SecureKeys? = null
   private var manifest: SecureManifest? = null
   private var published = false
@@ -51,6 +52,7 @@ internal class Sender(
     expiry?.cancel()
     expiry = null
     files.clear()
+    sourceIds.clear()
     keys?.close()
     keys = null
     manifest = null
@@ -168,42 +170,58 @@ internal class Sender(
     return true
   }
 
-  fun picked(sources: List<() -> UploadFile>, unavailable: Boolean = false) {
+  fun pickerUnavailable() {
+    if (state.value.send?.picking == true) finishPicker("Couldn’t open the file picker.")
+  }
+
+  fun picked(sources: Map<String, () -> UploadFile>) {
     val current = state.value
     if (current.send?.picking != true) return
-    val known = files.values.mapTo(mutableSetOf()) { it.sourceId }
-    val names = if (current.secure) {
-      null
-    } else {
-      FileNames(current.files.mapTo(mutableSetOf()) { it.filename })
-    }
+
+    // Filter previously staged URIs before opening a provider or querying cloud metadata.
+    val pending = sources.filterKeys { it !in sourceIds }
+    if (pending.isEmpty()) return finishPicker()
+
     work = scope.launch {
-      var skipped = false
       val additions = withContext(Dispatchers.IO) {
-        sources.mapNotNull { read ->
+        val names = if (current.secure) null else {
+          FileNames(current.files.mapTo(mutableSetOf()) { it.filename })
+        }
+        pending.mapNotNull { (id, read) ->
           ensureActive()
           try {
             val source = read()
-            if (!known.add(source.sourceId)) return@mapNotNull null
-            names?.create(source.file.filename, source::renamed) ?: source
+            id to (names?.create(source.file.filename, source::renamed) ?: source)
           } catch (_: Exception) {
-            skipped = true
+            ensureActive()
             null
           }
         }
       }
-      additions.forEach { files[it.file.slug] = it }
-      val message = when {
-        unavailable -> "Couldn’t open the file picker."
-        skipped -> "Some files couldn’t be opened. Try choosing them again."
-        else -> null
+
+      val rows = additions.map { (id, source) ->
+        sourceIds.add(id)
+        files[source.file.key] = source
+        source.file
       }
-      state.update { gallery ->
-        gallery.withFiles(files.values.map { it.file })
-          .copy(send = gallery.send?.copy(picking = false), notice = message)
+      val message = if (rows.size < pending.size) {
+        "Some files couldn’t be opened. Try choosing them again."
+      } else {
+        null
       }
-      idle()
+      finishPicker(message, rows)
     }
+  }
+
+  private fun finishPicker(message: String? = null, rows: List<TransferFile> = emptyList()) {
+    state.update { gallery ->
+      val ready = gallery.copy(send = gallery.send?.copy(picking = false), notice = message)
+      if (rows.isEmpty()) ready else ready.copy(
+        files = gallery.files + rows,
+        selected = rows.mapTo(gallery.selected.toMutableSet(), TransferFile::key),
+      )
+    }
+    idle()
   }
 
   fun upload() {
@@ -215,13 +233,7 @@ internal class Sender(
     val batch = keys
 
     work = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-      val job = coroutineContext.job
-      val tracker = BatchProgressTracker(targets) { fraction ->
-        state.update {
-          if (!job.isActive) it else it.copy(progress = it.progress?.copy(fraction = fraction))
-        }
-      }
-      state.value = current.copy(progress = tracker.start(current.ignoredCount))
+      val tracker = state.startBatch(targets)
       try {
         api.check(target)
         if (target.secure && !published) {
@@ -230,7 +242,7 @@ internal class Sender(
         }
         for (file in targets) {
           ensureActive()
-          val source = files.getValue(file.slug)
+          val source = files.getValue(file.key)
           val result = try {
             api.upload(target, source, batch, tracker::progress)
             SaveResult.Sent
@@ -243,8 +255,8 @@ internal class Sender(
           state.update {
             val progress = requireNotNull(it.progress)
             it.copy(
-              selected = it.selected - file.slug,
-              results = it.results + (file.slug to result),
+              selected = it.selected - file.key,
+              results = it.results + (file.key to result),
               progress = progress.completed(result),
             )
           }

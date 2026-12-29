@@ -99,13 +99,12 @@ internal fun TransferKeyDialog(
           "Your key stays on this device.",
       )
     }
-    val fields = if (creating) listOf(field, confirmation) else listOf(field)
-    fields.forEach { input ->
-      val first = input === field
+    repeat(if (creating) 2 else 1) { index ->
+      val first = index == 0
       val next = creating && first
       val visible = if (first) showKey else showConfirmation
       OutlinedSecureTextField(
-        state = input,
+        state = if (first) field else confirmation,
         modifier = (if (first) Modifier.focusRequester(focus) else Modifier).fillMaxWidth(),
         enabled = !prompt.busy,
         label = { Text(if (first) "Key" else "Confirm key") },

@@ -5,12 +5,14 @@ import cc.snapcopy.app.data.ReverseError
 import cc.snapcopy.app.data.TransferFile
 import cc.snapcopy.app.data.UploadFile
 import cc.snapcopy.app.data.transferLink
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.SocketEffect
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,22 +24,27 @@ import java.util.concurrent.TimeUnit
 
 class ReverseCopyTest {
     private val id = "00000000-0000-4000-8000-000000000001"
+    private val firstUuid = "a0000000-0000-4000-8000-000000000002"
+    private val secondUuid = "b0000000-0000-4000-8000-000000000003"
     private val token = "t".repeat(43)
     private val url = "https://snapcopy.cc/send/$id#$token"
     private val window = "\"serverTime\":\"2020-01-01T00:00:00Z\",\"expiresAt\":\"2020-01-01T00:10:00Z\""
     private fun response(body: String, code: Int = 200) = MockResponse.Builder().code(code).body(body).build()
     private fun status(readable: Boolean) = response("""{$window,"readable":$readable}""")
 
-    private fun withSender(
+    private fun withReadySender(
         vararg responses: MockResponse,
         test: suspend (MockWebServer, Sender, MutableStateFlow<GalleryState>) -> Unit,
     ) = runBlocking {
         MockWebServer().use { server ->
+            server.enqueue(status(false))
             responses.forEach(server::enqueue)
             server.start()
             val state = MutableStateFlow(GalleryState())
             val sender = Sender(this, state, ReverseApi(server.url("/api/v2/"))) {}
             try {
+                sender.open(requireNotNull(transferLink(url)))
+                state.await { it.send?.deadline != null }
                 test(server, sender, state)
             } finally {
                 sender.close()
@@ -72,14 +79,39 @@ class ReverseCopyTest {
     }
 
     @Test
-    fun aNewScanAfterClosingStartsWithAFreshCheckAndAllowsRetry() = withSender(
+    fun cancellingAnUploadKeepsAcknowledgedFilesAndLeavesTheRestSelected() = withReadySender(
         status(false),
+        response("""{"uuid":"$firstUuid"}"""),
+    ) { server, sender, state ->
+        assertTrue(sender.startPicker())
+        sender.picked(listOf("a", "b", "c").associateWith { key ->
+            { UploadFile(TransferFile(null, "$key.txt", 1, null, localKey = key)) { key.byteInputStream() } }
+        })
+        state.await { !it.locked }
+        sender.upload()
+        // Hold the second acknowledgement until cancellation interrupts the pending request.
+        try {
+            withTimeout(5000) {
+                while (server.requestCount < 4) delay(10)
+            }
+            sender.cancel()
+            val cancelled = state.await { !it.locked }
+            assertEquals(mapOf("a" to SaveResult.Sent), cancelled.results)
+            assertEquals(setOf("b", "c"), cancelled.selected)
+            assertFalse(cancelled.retryFailed)
+            assertNull(cancelled.notice)
+            assertEquals(4, server.requestCount)
+        } finally {
+            server.enqueue(response("""{"uuid":"$secondUuid"}"""))
+        }
+    }
+
+    @Test
+    fun aNewScanAfterClosingStartsWithAFreshCheckAndAllowsRetry() = withReadySender(
         response("", 503),
         status(false),
     ) { _, sender, state ->
         val link = requireNotNull(transferLink(url))
-        sender.open(link)
-        state.await { it.send?.deadline != null }
         sender.close()
         sender.open(link)
         assertTrue(state.value.loading)
@@ -93,20 +125,17 @@ class ReverseCopyTest {
     }
 
     @Test
-    fun choosingAndTogglingOnlyStagesFilesAndRetryKeepsCompletedUploads() = withSender(
+    fun choosingAndTogglingOnlyStagesFilesAndRetryKeepsCompletedUploads() = withReadySender(
         status(false),
-        status(false),
-        response("""{"slug":"YQ"}"""),
+        response("""{"uuid":"$firstUuid"}"""),
         response("""{"code":"FILE_TOO_LARGE"}""", 413),
         status(true),
-        response("""{"slug":"Yg"}"""),
+        response("""{"uuid":"$secondUuid"}"""),
     ) { server, sender, state ->
-        sender.open(requireNotNull(transferLink(url)))
-        val ready = state.await { it.send?.deadline != null }
-        assertTrue(ready.send!!.deadline!! > Instant.now().plusSeconds(500))
+        assertTrue(state.value.send!!.deadline!! > Instant.now().plusSeconds(500))
         assertTrue(sender.startPicker())
-        sender.picked(listOf("a", "b", "c", "a").map { key ->
-            { UploadFile(TransferFile(key, "sample.txt", null, null), key) { key.byteInputStream() } }
+        sender.picked(listOf("a", "b", "c", "a").associateWith { key ->
+            { UploadFile(TransferFile(null, "sample.txt", null, null, localKey = key)) { key.byteInputStream() } }
         })
         val staged = state.await { !it.locked }
         assertEquals(listOf("sample.txt", "sample (1).txt", "sample (2).txt"), staged.files.map { it.filename })
@@ -140,20 +169,88 @@ class ReverseCopyTest {
     }
 
     @Test
-    fun failedUploadKeepsProgressIndeterminateForRemainingFiles() = withSender(
-        status(false),
+    fun addingDocumentsSkipsStagedProvidersAndRetriesOnlyUnavailableSelections() = withReadySender(
+        status(false), response("""{"uuid":"$firstUuid"}"""),
+    ) { _, sender, state ->
+        val reads = mutableListOf<String>()
+        fun document(id: String): () -> UploadFile = {
+            reads.add(id)
+            UploadFile(TransferFile(null, "notes.txt", 1, null, localKey = id)) { id.byteInputStream() }
+        }
+
+        assertTrue(sender.startPicker())
+        sender.picked(mapOf("a" to document("a"), "b" to document("b")))
+        val staged = state.await { !it.locked }
+        state.value = staged.copy(selected = setOf("a"))
+        sender.upload()
+        state.await { !it.locked }
+
+        assertTrue(sender.startPicker())
+        sender.picked(mapOf("a" to document("a"), "c" to { throw IllegalStateException() }))
+        assertTrue(state.await { !it.locked }.notice!!.contains("couldn’t be opened"))
+        assertTrue(sender.startPicker())
+        sender.picked(mapOf("b" to document("b"), "c" to document("c")))
+        val updated = state.await { !it.locked }
+        assertEquals(listOf("a", "b", "c"), reads)
+        assertEquals(listOf("notes.txt", "notes (1).txt", "notes (2).txt"), updated.files.map { it.filename })
+        assertEquals(mapOf("a" to SaveResult.Sent), updated.results)
+        assertEquals(setOf("c"), updated.selected)
+        assertEquals(1, updated.ignoredCount)
+        assertNull(updated.notice)
+
+        assertTrue(sender.startPicker())
+        sender.picked(emptyMap())
+        assertEquals(updated, state.value)
+        assertTrue(sender.startPicker())
+        sender.pickerUnavailable()
+        assertFalse(state.value.locked)
+        assertTrue(state.value.notice!!.contains("file picker"))
+        assertEquals(updated.files, state.value.files)
+    }
+
+    @Test
+    fun failedAcknowledgementsRetryTheSameLocalRowUntilAValidUuidArrives() = withReadySender(
+        status(false), response("""{"filename":"a.txt"}"""),
+        status(true), response("""{"uuid":"bad"}"""),
+        status(true), response("""{"uuid":"${firstUuid.uppercase()}"}"""),
+        status(true), MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build(),
+        status(true), response("""{"uuid":"$secondUuid","filename":"a.txt"}"""),
+    ) { server, sender, state ->
+        assertTrue(sender.startPicker())
+        val row = TransferFile(null, "a.txt", 1, null, localKey = "selection")
+        sender.picked(mapOf("document" to { UploadFile(row) { "a".byteInputStream() } }))
+        state.await { !it.locked }
+        repeat(4) {
+            sender.upload()
+            val failed = state.await { !it.locked }
+            assertTrue(failed.results[row.key] is SaveResult.Failed)
+            assertEquals(listOf(row), failed.batchTargets(failed.retryFailed))
+        }
+        sender.upload()
+        val sent = state.await { !it.locked }
+        assertNull(sent.files.single().uuid)
+        assertEquals(mapOf(row.key to SaveResult.Sent), sent.results)
+        assertEquals(11, server.requestCount)
+        val uploads = List(11) { server.takeRequest() }.filter { it.method == "POST" }
+        assertEquals(5, uploads.size)
+        for (request in uploads) {
+            assertEquals("/api/v2/upload/$id", request.target)
+            assertTrue(request.body!!.utf8().contains("filename=\"a.txt\""))
+        }
+    }
+
+    @Test
+    fun failedUploadKeepsProgressIndeterminateForRemainingFiles() = withReadySender(
         status(false),
         response("", 413),
-        response("""{"slug":"Yg"}"""),
-        response("""{"slug":"Yw"}"""),
+        response("""{"uuid":"$secondUuid"}"""),
+        response("""{"uuid":"$firstUuid"}"""),
     ) { _, sender, state ->
-        sender.open(requireNotNull(transferLink(url)))
-        state.await { it.send?.deadline != null }
         assertTrue(sender.startPicker())
         val starts = mutableListOf<BatchProgress>()
-        sender.picked(listOf("a", "b", "c").map { key ->
+        sender.picked(listOf("a", "b", "c").associateWith { key ->
             {
-                UploadFile(TransferFile(key, "$key.txt", 1L, null), key) {
+                UploadFile(TransferFile(null, "$key.txt", 1L, null, localKey = key)) {
                     starts.add(requireNotNull(state.value.progress))
                     key.byteInputStream()
                 }
@@ -166,7 +263,7 @@ class ReverseCopyTest {
         assertEquals(1, starts.last().saved)
         assertEquals(1, starts.last().failed)
         assertTrue(done.retryFailed)
-        assertEquals(listOf("a"), done.batchTargets(done.retryFailed).map { it.slug })
+        assertEquals(listOf("a"), done.batchTargets(done.retryFailed).map { it.key })
     }
 
     @Test
@@ -197,15 +294,12 @@ class ReverseCopyTest {
     }
 
     @Test
-    fun aClosedLinkDoesNotSendStagedBytesOrCreateAnotherTransfer() = withSender(
-        status(false),
+    fun aClosedLinkDoesNotSendStagedBytesOrCreateAnotherTransfer() = withReadySender(
         response("", 404),
     ) { server, sender, state ->
-        sender.open(requireNotNull(transferLink(url)))
-        state.await { it.send?.deadline != null }
         assertTrue(sender.startPicker())
-        sender.picked(listOf({
-            UploadFile(TransferFile("a", "a", 1, null), "a") { error("Unexpected read") }
+        sender.picked(mapOf("a" to {
+            UploadFile(TransferFile(null, "a", 1, null, localKey = "a")) { error("Unexpected read") }
         }))
         state.await { !it.locked }
         sender.upload()

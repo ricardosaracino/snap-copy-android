@@ -45,7 +45,8 @@ class GalleryViewModelTest {
     private var folderError = false
     private val failures = mutableSetOf<String>()
     private var pauseOn: String? = null
-    private val gate = CompletableDeferred<Unit>()
+    private var gate = CompletableDeferred<Unit>()
+    private lateinit var reportBytes: (Long) -> Unit
     private var directory = "old"
 
     private val api = object : Transfers {
@@ -62,11 +63,12 @@ class GalleryViewModelTest {
             requests: TransferRequests,
             progress: (Long) -> Unit,
         ) {
-            attempts.add(file.slug)
-            progressAtStart[file.slug] = model.state.value.progress
-            if (file.slug == pauseOn) gate.await()
+            attempts.add(file.key)
+            progressAtStart[file.key] = model.state.value.progress
+            reportBytes = progress
+            if (file.key == pauseOn) gate.await()
             requests.checkActive()
-            if (file.slug in failures) throw IOException("File is no longer available.")
+            if (file.key in failures) throw IOException("File is no longer available.")
             progress(file.size ?: 10L)
         }
     }
@@ -128,7 +130,7 @@ class GalleryViewModelTest {
             progress: (Long) -> Unit,
         ) {
             saves++
-            if (file.slug == pauseOn) gate.await()
+            if (file.key == pauseOn) gate.await()
         }
 
         override fun close() {
@@ -217,7 +219,7 @@ class GalleryViewModelTest {
     fun clearOnOpenLetsASecureSaveFinishWithoutReshowingItsGallery() {
         val session = Secure()
         val secure = unlockedGallery(session)
-        pauseOn = files.first().slug
+        pauseOn = files.first().key
         secure.download()
         dispatcher.scheduler.runCurrent()
         secure.onBackground(clearGallery = true)
@@ -234,7 +236,7 @@ class GalleryViewModelTest {
 
     @Test
     fun explicitlyReopeningTheSameLinkDuringAHiddenSaveStartsAFreshGallery() {
-        pauseOn = files.first().slug
+        pauseOn = files.first().key
         model.download()
         dispatcher.scheduler.runCurrent()
         model.onBackground(clearGallery = true)
@@ -298,7 +300,7 @@ class GalleryViewModelTest {
     fun backgroundHidesTheSecureGalleryUntilAnActiveDownloadFinishesAndRelocks() {
         val session = Secure()
         val secure = unlockedGallery(session)
-        pauseOn = files.first().slug
+        pauseOn = files.first().key
         secure.download()
         dispatcher.scheduler.runCurrent()
         secure.onBackground(clearGallery = false)
@@ -558,7 +560,7 @@ class GalleryViewModelTest {
         )
         model.open(TransferLink("expiring"))
         dispatcher.scheduler.advanceUntilIdle()
-        assertEquals(listOf("b", "c"), model.state.value.files.map(TransferFile::slug))
+        assertEquals(listOf("b", "c"), model.state.value.files.map(TransferFile::key))
 
         model.toggle("c")
         now = expiry
@@ -648,6 +650,50 @@ class GalleryViewModelTest {
     }
 
     @Test
+    fun metadataRefreshReusesSelectionAndResultsForTheSameFileKeys() {
+        model.toggle("b")
+        failures += "d"
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        model.toggle("b")
+        val before = model.state.value
+
+        listing = files.map { it.copy(size = 12, filename = "renamed-${it.filename}") }
+        model.reload()
+        dispatcher.scheduler.advanceUntilIdle()
+
+        val after = model.state.value
+        assertEquals(listing, after.files)
+        assertSame(before.selected, after.selected)
+        assertSame(before.results, after.results)
+        assertTrue(after.retryFailed)
+    }
+
+    @Test
+    fun cancelledSaveCannotReportProgressToAnotherBatch() {
+        pauseOn = "a"
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        val oldProgress = reportBytes
+        model.cancel()
+        oldProgress(5L)
+        assertEquals(0f, model.state.value.progress?.fraction)
+        gate.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        gate = CompletableDeferred()
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        oldProgress(10L)
+        assertEquals(0f, model.state.value.progress?.fraction)
+        reportBytes(4L)
+        assertEquals(.1f, model.state.value.progress?.fraction)
+        gate.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(4, model.state.value.results.size)
+    }
+
+    @Test
     fun onlySuccessfulRefreshesRetryPreviewsEvenWhenTheListIsUnchanged() {
         val revision = model.state.value.listRevision
         listFails = true
@@ -663,7 +709,7 @@ class GalleryViewModelTest {
     }
 
     @Test
-    fun replacementsResetResultsButUnchangedFilesKeepTheirState() {
+    fun equalSizeReplacementsResetResultsWhileUnchangedUuidsKeepTheirState() {
         val expiry = now.plusSeconds(600)
         listing = files.map { it.copy(expiresAt = expiry) }
         model.open(TransferLink("replaced"))
@@ -674,21 +720,70 @@ class GalleryViewModelTest {
         dispatcher.scheduler.advanceUntilIdle()
 
         listing = listOf(
-            listing[0].copy(expiresAt = expiry.plusSeconds(30)),
-            listing[1].copy(size = 99),
-            listing[2].copy(thumbnailUrl = "new-preview"),
-            listing[3],
+            listing[0].copy(uuid = "new-a"),
+            listing[1].copy(uuid = "new-b"),
+            listing[2].copy(expiresAt = expiry.plusSeconds(30), thumbnailUrl = "new-preview"),
+            listing[3].copy(size = 99),
         )
         model.reload()
         dispatcher.scheduler.advanceUntilIdle()
-        assertEquals(setOf("a", "b"), model.state.value.selected)
+        assertEquals(setOf("new-a", "new-b"), model.state.value.selected)
         assertEquals(mapOf("c" to SaveResult.Saved), model.state.value.results)
         assertEquals(1, model.state.value.ignoredCount)
 
         failures.clear()
         model.download()
         dispatcher.scheduler.advanceUntilIdle()
-        assertEquals(listOf("a", "b", "c", "a", "b"), attempts)
+        assertEquals(listOf("a", "b", "c", "new-a", "new-b"), attempts)
+    }
+
+    @Test
+    fun lateSaveAndRetryNeverApplyToASameNameReplacement() {
+        val original = files.first().copy(uuid = "024c6ef9-8710-4c11-a841-47535fc84500")
+        val next = original.copy(uuid = "024c6ef9-8710-4c11-a841-47535fc84501")
+        listing = listOf(original)
+        model.reload()
+        dispatcher.scheduler.advanceUntilIdle()
+        failures += original.key
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(model.state.value.results[original.key] is SaveResult.Failed)
+
+        failures.clear()
+        pauseOn = original.key
+        model.download()
+        dispatcher.scheduler.runCurrent()
+        listing = listOf(next)
+        model.onForeground()
+        gate.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(listOf(original.key, original.key), attempts)
+        assertEquals(setOf(next.key), model.state.value.selected)
+        assertTrue(model.state.value.results.isEmpty())
+        model.download(retryFailed = true)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(2, attempts.size)
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(mapOf(next.key to SaveResult.Saved), model.state.value.results)
+        assertEquals(next.key, attempts.last())
+    }
+
+    @Test
+    fun replacementAfterCancellationUsesNewFileSelectionRules() {
+        model.toggle("b")
+        pauseOn = "a"
+        model.download()
+        dispatcher.scheduler.runCurrent()
+        model.cancel()
+        listing = listOf(files[0].copy(uuid = "next-a"), files[1].copy(uuid = "next-b"))
+        model.onForeground()
+        gate.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("a"), attempts)
+        assertTrue(model.state.value.results.isEmpty())
+        assertEquals(setOf("next-a", "next-b"), model.state.value.selected)
     }
 
     @Test

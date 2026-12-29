@@ -72,24 +72,24 @@ private fun orderPage(
     title = "Deduplicate files",
     onContinue = onScan,
     onCancel = onCancel,
-  ) { choice, select ->
+  ) {
     Text(saveLocationLabel(destination))
     Text(
       "Check all files in this folder, including files saved by other apps. " +
         "Subfolders are skipped. Files are compared by content and sorted by last modified.",
     )
     DialogOption(
+      value = DeleteOrder.OLDEST_FIRST,
       label = "Keep newest",
-      active = choice == DeleteOrder.OLDEST_FIRST,
       description = "Review older copies for deletion",
       icon = R.drawable.ic_deduplicate,
-    ) { select(DeleteOrder.OLDEST_FIRST) }
+    )
     DialogOption(
+      value = DeleteOrder.NEWEST_FIRST,
       label = "Keep oldest",
-      active = choice == DeleteOrder.NEWEST_FIRST,
       description = "Review newer copies for deletion",
       icon = R.drawable.ic_deduplicate,
-    ) { select(DeleteOrder.NEWEST_FIRST) }
+    )
   }
 
 private fun reviewPage(

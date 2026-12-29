@@ -39,7 +39,7 @@ class SecureShareDeviceTest {
 
     // The web client's secure-crypto.spec.ts and manifest.ts use the same fixed v2 vector.
     private val id = "00000000-0000-4000-8000-000000000001"
-    private val slug = "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLIyUgTT5AzfxUo55ridBc7A3POpsEoIBPjx1QWZ6KW38"
+    private val encryptedName = "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLIyUgTT5AzfxUo55ridBc7A3POpsEoIBPjx1QWZ6KW38"
     private fun manifest(wrapped: String) = SecureManifest(JSONObject("""
         {
             "version":2,
@@ -61,10 +61,10 @@ class SecureShareDeviceTest {
 
         SecureKeys.open(id, secret, manifest).use { keys ->
             assertTrue(secret.all { it == 0.toByte() })
-            assertEquals("résumé 北.txt", keys.filename(slug))
+            assertEquals("résumé 北.txt", keys.filename(encryptedName))
             fun read(bytes: ByteArray, preview: Boolean = false): String {
                 val size = originalSize(bytes.size.toLong())
-                return keys.stream(bytes.inputStream(), slug, size, preview, TransferRequests())
+                return keys.stream(bytes.inputStream(), encryptedName, size, preview, TransferRequests())
                     .use { it.readBytes().decodeToString() }
             }
 

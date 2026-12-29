@@ -1,5 +1,6 @@
 package cc.snapcopy.app.ui
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -85,7 +86,7 @@ internal fun <T : Any> ChoiceDialog(
   current: T,
   onContinue: (T) -> Unit,
   onCancel: () -> Unit,
-  content: @Composable (choice: T?, select: (T) -> Unit) -> Unit,
+  content: @Composable DialogChoices<T>.() -> Unit,
 ) {
   SnapCopyDialog(choicePage(title, current, onContinue, onCancel, content))
 }
@@ -96,7 +97,7 @@ internal fun <T : Any> choicePage(
   current: T? = null,
   onContinue: (T) -> Unit,
   onCancel: () -> Unit,
-  content: @Composable (choice: T?, select: (T) -> Unit) -> Unit,
+  content: @Composable DialogChoices<T>.() -> Unit,
 ): DialogPage {
   var choice by rememberSaveable(current) { mutableStateOf(current) }
 
@@ -107,21 +108,24 @@ internal fun <T : Any> choicePage(
     onCancel = onCancel,
     enabled = choice != current,
   ) {
-    content(choice) { choice = it }
+    DialogChoices(choice) { choice = it }.content()
   }
 }
 
+// The same value drives both the selected state and the pending choice.
+internal class DialogChoices<T : Any>(val current: T?, val select: (T) -> Unit)
+
 @Composable
-internal fun DialogOption(
+internal fun <T : Any> DialogChoices<T>.DialogOption(
+  value: T,
   label: String,
-  active: Boolean,
   description: String,
-  icon: Int,
-  onClick: () -> Unit,
+  @DrawableRes icon: Int,
 ) {
+  val active = current == value
   val colors = MaterialTheme.colorScheme
   Surface(
-    onClick = onClick,
+    onClick = { select(value) },
     modifier = Modifier.fillMaxWidth().semantics {
       role = Role.Button
       selected = active

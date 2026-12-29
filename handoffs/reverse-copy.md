@@ -2,23 +2,19 @@
 
 [Project handoffs](README.md) · [Shared feature brief](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/handoffs/reverse-copy.md) · [HTTP contract](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/HTTP.md)
 
-Use Scan for both incoming download QR codes and outgoing phone transfers.
+Android handles Standard and Secure Copy uploads in the app. The [user guide](../README.md#reverse-copy) shows the key prompt, review screens and upload controls.
 
-Depends on authorized receive scopes and the shared event channel.
+## How sending works
 
-Related handoffs — [Shared WebSockets](websockets.md)
+1. The scanner and Android App Links pass the private HTTPS link to [the link parser](../app/src/main/java/cc/snapcopy/app/data/Transfer.kt). It checks the host, path, transfer UUID and write token. The fragment stays out of API URLs and saved screen state.
+2. [Sender](../app/src/main/java/cc/snapcopy/app/Sender.kt) checks the upload window, then stages the documents chosen through the Android picker. Picking a document again preserves its current row. Different documents with the same name get distinct names in Standard Copy.
+3. [ReverseApi](../app/src/main/java/cc/snapcopy/app/data/ReverseApi.kt) checks access again before a batch. Secure Copy publishes the manifest before streaming encrypted files. A successful response must satisfy the [file UUID contract](file-uuids.md). Secure Copy also checks the encrypted name.
+4. Cancelling keeps completed uploads. A retry sends failed rows after any remaining selection. The link deadline ends the session. Reopen the private link after a process restart.
 
-## Integration points
+The sender uses HTTPS. The [shared WebSockets proposal](websockets.md) covers future foreground subscriptions.
 
-Update `data/Transfer.kt`, `QrCameraActivity.kt` and `MainActivity.kt`. Keep existing Standard and Secure download destinations intact.
+## Verification
 
-## Implementation
-
-1. First support a browser bridge for validated HTTPS send invites on snapcopy.cc. Reject malformed paths, foreign hosts, unexpected ports, user info and missing secrets. Do not claim the send App Links until the native destination works.
-2. Then add native selection, review, matching code, approval, grant exchange and a cancellable sender queue. Register both send prefixes in `AndroidManifest.xml`. Implement encryption and manifest publication before advertising native Secure sends.
-
-## Acceptance
-
-Exercise the OS camera, bundled scanner and app links. Test browser fallback without intent loops, process death after claim, cancellation and invalid QR input. Preserve the current receive gallery.
-
-**Cross-client check [RC](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/TESTING.md#scenarios)** — Receive two phone files on the PC, reject a second claimant and verify the phone alone can write. A closed invitation cannot publish another file.
+- [ReverseCopyTest](../app/src/test/java/cc/snapcopy/app/ReverseCopyTest.kt) checks private links, picker retries, upload responses, cancellation and access errors.
+- [ReverseCopyDeviceTest](../app/src/androidTest/java/cc/snapcopy/app/ReverseCopyDeviceTest.kt) covers the gallery, key prompt, manifest and decryption of uploaded files and previews.
+- Follow the [release checks](../docs/github-releases.md#verify-the-release-apk) for a receiving computer. The [shared RC scenario](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/TESTING.md#scenarios) also describes invitation and approval behavior for future clients.

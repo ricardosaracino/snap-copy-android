@@ -48,6 +48,7 @@ class SecureGalleryDeviceTest {
 
     private lateinit var model: GalleryViewModel
     private var closed = false
+    private var fileUuid = "2db4392c-8179-4b11-81ef-b0acca157641"
 
     private var originalPrivacy = true
 
@@ -67,7 +68,7 @@ class SecureGalleryDeviceTest {
             override val deadline = Instant.now().plusSeconds(3600)
             override suspend fun unlock(secret: ByteArray, requests: TransferRequests) = Unit
             override suspend fun list(id: String, requests: TransferRequests) =
-                listOf(TransferFile("file", "private.txt", 1, null))
+                listOf(TransferFile(fileUuid, "private.txt", 1, null))
             override fun close() { closed = true }
         }
         val factory = viewModelFactory {
@@ -129,6 +130,26 @@ class SecureGalleryDeviceTest {
             compose.runOnIdle { assertTrue(closed) }
         } finally {
             context.useSystemColors = original
+        }
+    }
+
+    @Test
+    fun secureSelectionSurvivesRotationAndResetsOnlyForANewUuid() {
+        unlock()
+        compose.onNodeWithContentDescription("private.txt").performClick().assertIsOff()
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithContentDescription("private.txt").assertIsOff()
+        compose.runOnIdle {
+            assertFalse(closed)
+            fileUuid = "2db4392c-8179-4b11-81ef-b0acca157642"
+            model.reload()
+        }
+        compose.runOnIdle { assertEquals(setOf(fileUuid), model.state.value.selected) }
+        compose.onNodeWithText("Lock").performClick()
+        compose.onNodeWithContentDescription("private.txt").assertDoesNotExist()
+        compose.runOnIdle {
+            assertTrue(closed)
+            assertTrue(model.state.value.files.isEmpty())
         }
     }
 

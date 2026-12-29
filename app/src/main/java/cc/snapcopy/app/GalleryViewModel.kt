@@ -355,7 +355,7 @@ class GalleryViewModel(
   fun toggle(key: String) {
     val current = mutable.value
 
-    if (current.locked || key in current.results || current.files.none { it.slug == key }) return
+    if (current.locked || key in current.results || current.files.none { it.key == key }) return
 
     val selected = current.selected
     val selection = if (key in selected) selected - key else selected + key
@@ -603,12 +603,7 @@ class GalleryViewModel(
     saving = requests
 
     val completed = mutableMapOf<String, SaveResult>()
-    val tracker = BatchProgressTracker(files) { fraction ->
-      mutable.update { it.copy(progress = it.progress?.copy(fraction = fraction)) }
-    }
-
-    // Keep existing failures until their replacements finish, including during a cancelled retry.
-    mutable.update { it.copy(preparing = false, progress = tracker.start(it.ignoredCount)) }
+    val tracker = mutable.startBatch(files)
 
     try {
       for (file in files) {
@@ -636,7 +631,7 @@ class GalleryViewModel(
         }
 
         tracker.complete(file, result)
-        completed[file.slug] = result
+        completed[file.key] = result
         mutable.update {
           val progress = requireNotNull(it.progress)
           it.copy(progress = progress.completed(result))

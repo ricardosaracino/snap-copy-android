@@ -8,6 +8,7 @@ import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -37,18 +38,30 @@ class DownloadScreenAwakeTest {
     fun setup() {
         val dialog = object : Dialog(RuntimeEnvironment.getApplication()) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-                touches++; return true
+                touches++
+                return true
             }
 
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                keys++; return false
+                keys++
+                return false
             }
 
             override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-                motions++; return true
+                motions++
+                return true
             }
         }
         window = requireNotNull(dialog.window)
+    }
+
+    private fun TestScope.assertDimsAfterThirtySeconds(brightness: Float) {
+        advanceTimeBy(29_999.milliseconds)
+        runCurrent()
+        assertEquals(brightness, window.attributes.screenBrightness)
+        advanceTimeBy(1.milliseconds)
+        runCurrent()
+        assertEquals(0f, window.attributes.screenBrightness)
     }
 
     private fun touch(action: Int) {
@@ -67,12 +80,7 @@ class DownloadScreenAwakeTest {
         val download = launch { keepDownloadScreenAwake(window) }
         runCurrent()
         assertTrue((window.attributes.flags and FLAG_KEEP_SCREEN_ON) != 0)
-        advanceTimeBy(29_999.milliseconds)
-        runCurrent()
-        assertEquals(.42f, window.attributes.screenBrightness)
-        advanceTimeBy(1.milliseconds)
-        runCurrent()
-        assertEquals(0f, window.attributes.screenBrightness)
+        assertDimsAfterThirtySeconds(.42f)
 
         touch(MotionEvent.ACTION_DOWN)
         assertEquals(.42f, window.attributes.screenBrightness)
@@ -82,12 +90,7 @@ class DownloadScreenAwakeTest {
         touch(MotionEvent.ACTION_UP)
         assertEquals(2, touches)
         runCurrent()
-        advanceTimeBy(29_999.milliseconds)
-        runCurrent()
-        assertEquals(.42f, window.attributes.screenBrightness)
-        advanceTimeBy(1.milliseconds)
-        runCurrent()
-        assertEquals(0f, window.attributes.screenBrightness)
+        assertDimsAfterThirtySeconds(.42f)
 
         download.cancelAndJoin()
         assertEquals(.42f, window.attributes.screenBrightness)
@@ -100,9 +103,7 @@ class DownloadScreenAwakeTest {
         assertEquals(-1f, window.attributes.screenBrightness)
         val download = launch { keepDownloadScreenAwake(window) }
         runCurrent()
-        advanceTimeBy(30.seconds)
-        runCurrent()
-        assertEquals(0f, window.attributes.screenBrightness)
+        assertDimsAfterThirtySeconds(-1f)
 
         assertFalse(
             window.callback.dispatchKeyEvent(
@@ -115,9 +116,7 @@ class DownloadScreenAwakeTest {
         assertEquals(1, keys)
         assertEquals(-1f, window.attributes.screenBrightness)
         runCurrent()
-        advanceTimeBy(30.seconds)
-        runCurrent()
-        assertEquals(0f, window.attributes.screenBrightness)
+        assertDimsAfterThirtySeconds(-1f)
 
         val event = MotionEvent.obtain(0, 0, MotionEvent.ACTION_HOVER_MOVE, 10f, 10f, 0)
         try {

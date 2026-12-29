@@ -3,9 +3,12 @@
 ## Unreleased
 
 <en-US>
-- Scan the QR code on your computer, choose files and review them in the gallery before sending. Retry failed uploads or add more files while the link is open.
-- Check the sending mode and upload deadline in the gallery. If an upload fails, track the remaining progress by file count.
-- For Secure Copy, enter your own key or generate a six-word passphrase on your phone.
+- Scan a QR code to send files to your computer. Review the files, mode and deadline before uploading. Track failures by file count and retry them.
+- Use your own Secure Copy key or generate a six-word passphrase.
+- Picking a file again keeps its upload status.
+- Replacements start selected without the old Saved badge.
+- Cancelled downloads no longer affect the next progress bar.
+- Dedup skips files with conflicting details.
 </en-US>
 
 ## [2.0.4] - Draft

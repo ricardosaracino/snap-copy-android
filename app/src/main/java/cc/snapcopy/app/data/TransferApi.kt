@@ -1,6 +1,5 @@
 package cc.snapcopy.app.data
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -22,6 +21,9 @@ internal class InvalidTransferException(cause: Throwable? = null) :
 
 internal class TransferUnavailable : IOException("File is no longer available.")
 
+internal fun fileUuid(value: Any?): String =
+  (value as? String)?.takeIf(canonicalUuidV4::matches) ?: throw InvalidTransferException()
+
 interface Transfers {
 
   suspend fun list(id: String, requests: TransferRequests): List<TransferFile>
@@ -33,72 +35,6 @@ interface Transfers {
     requests: TransferRequests,
     progress: (bytes: Long) -> Unit,
   )
-}
-
-/** One owner per list request or sequential batch. Cancel closes a blocked network read. */
-class TransferRequests {
-
-  @Volatile
-  private var cancelled = false
-
-  private var active: Call? = null
-
-  // A sequential batch only needs one directory listing, even for repeated filenames.
-  private class Directory(val tree: String, val names: FileNames)
-
-  private var directory: Directory? = null
-
-  internal fun folderNames(tree: String, load: () -> MutableSet<String>): FileNames {
-    val cached = directory
-    if (cached?.tree == tree) return cached.names
-    val names = FileNames(load())
-    directory = Directory(tree, names)
-    return names
-  }
-
-  internal fun invalidateFolderNames() {
-    directory = null
-  }
-
-  @Synchronized
-  fun cancel() {
-    cancelled = true
-    active?.cancel()
-  }
-
-  fun checkActive() {
-    if (cancelled) {
-      throw CancellationException("Transfer cancelled")
-    }
-  }
-
-  fun <T> execute(call: Call, read: (Response) -> T): T {
-    synchronized(this) {
-      checkActive()
-      active = call
-    }
-
-    return try {
-      call.execute().use { response ->
-        checkActive()
-
-        if (response.code == 404 || response.code == 410) {
-          throw TransferUnavailable()
-        }
-        if (response.code != 200) {
-          throw IOException("Server returned HTTP ${response.code}.")
-        }
-
-        read(response)
-      }
-    } catch (error: IOException) {
-      checkActive()
-
-      throw error
-    } finally {
-      synchronized(this) { active = null }
-    }
-  }
 }
 
 fun interface OriginalWriter {
@@ -124,13 +60,15 @@ internal val transferHttp = OkHttpClient.Builder()
 abstract class TransferApi(
   private val writer: OriginalWriter,
   protected val base: HttpUrl,
+  private val calls: Call.Factory = transferHttp,
+  private val now: () -> Instant = Instant::now,
 ) : Transfers {
 
   protected class Original(val name: String, val length: Long?, val input: InputStream)
 
   protected abstract fun entry(
     id: String,
-    slug: String,
+    uuid: String,
     file: JSONObject,
     expiresAt: Instant?,
   ): TransferFile
@@ -146,23 +84,22 @@ abstract class TransferApi(
 
   protected open fun received(response: Response) = Unit
 
+  protected open fun listed(files: List<TransferFile>) = Unit
+
   protected fun <T> get(
     requests: TransferRequests,
     route: String,
     id: String,
-    slug: String? = null,
+    uuid: String? = null,
     read: (Response) -> T,
   ): T {
     require(id.isTransferIdentifier())
 
     val url = base.newBuilder().addPathSegment(route).addPathSegment(id)
-    if (slug != null) {
-      require(slug.isTransferIdentifier())
-      url.addPathSegment(slug)
-    }
+    if (uuid != null) url.addPathSegment(fileUuid(uuid))
 
     val request = Request.Builder().url(url.build()).build()
-    return requests.execute(transferHttp.newCall(request)) { response ->
+    return requests.execute(calls.newCall(request)) { response ->
       received(response)
       read(response)
     }
@@ -184,18 +121,18 @@ abstract class TransferApi(
       get(requests, "download", id) { response ->
         try {
           val files = JSONObject(response.body.string()).getJSONArray("files")
-          val slugs = HashSet<String>(files.length())
+          val seen = HashSet<String>(files.length())
 
           List(files.length()) { index ->
             requests.checkActive()
             val file = files.getJSONObject(index)
-            val slug = file.opt("slug") as? String
+            val uuid = fileUuid(file.opt("uuid"))
+            if (!seen.add(uuid)) throw InvalidTransferException()
 
-            if (slug == null || !slug.isTransferIdentifier() || !slugs.add(slug)) {
-              throw InvalidTransferException()
-            }
-
-            entry(id, slug, file, file.expiry())
+            entry(id, uuid, file, file.expiry())
+          }.also {
+            requests.checkActive()
+            listed(it)
           }
         } catch (error: JSONException) {
           throw InvalidTransferException(error)
@@ -211,7 +148,11 @@ abstract class TransferApi(
     progress: (bytes: Long) -> Unit,
   ) = withContext(Dispatchers.IO) {
     checkAccess(id)
-    get(requests, "download", id, file.slug) { response ->
+    val uuid = file.uuid ?: throw InvalidTransferException()
+    if (file.isExpired(now())) throw TransferUnavailable()
+    get(requests, "download", id, uuid) { response ->
+      // The file may have expired while waiting for the response headers.
+      if (file.isExpired(now())) throw TransferUnavailable()
       val content = original(id, file, response, requests)
       content.input.use { input ->
         writer.write(destination, content.name, input, content.length, requests, progress)

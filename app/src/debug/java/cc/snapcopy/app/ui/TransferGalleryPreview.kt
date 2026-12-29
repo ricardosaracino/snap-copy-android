@@ -21,7 +21,9 @@ import coil3.compose.AsyncImagePreviewHandler
 import coil3.compose.LocalAsyncImagePreviewHandler
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.ConcurrentHashMap
 
+// 1134 × 2016 px for the README and phone listing.
 private const val phone = "spec:width=432dp,height=768dp,dpi=420"
 
 private val deadline = LocalDate.now().atTime(16, 32, 51).atZone(ZoneId.systemDefault()).toInstant()
@@ -29,7 +31,13 @@ private val deadline = LocalDate.now().atTime(16, 32, 51).atZone(ZoneId.systemDe
 @Preview(name = "Review uploads", device = phone)
 @Composable
 private fun ReviewUploadsPreview() {
-  PreviewScreen(photoTransfer().copy(send = SendState(deadline)))
+  PreviewScreen(uploadReview(secure = false))
+}
+
+@Preview(name = "Review secure uploads", device = phone)
+@Composable
+private fun ReviewSecureUploadsPreview() {
+  PreviewScreen(uploadReview(secure = true))
 }
 
 @Preview(name = "Set transfer key", device = phone)
@@ -60,13 +68,26 @@ private fun SelectFilesPreview() {
 @Preview(name = "Download complete", device = phone)
 @Composable
 private fun DownloadCompletePreview() {
+  PreviewScreen(downloadResult(failed = false))
+}
+
+@Preview(name = "Retry failed", device = phone)
+@Composable
+private fun RetryFailedPreview() {
+  PreviewScreen(downloadResult(failed = true))
+}
+
+@Composable
+private fun downloadResult(failed: Boolean): GalleryState {
   val transfer = photoTransfer()
-  PreviewScreen(
-    transfer.copy(
-      selected = emptySet(),
-      results = transfer.selected.associateWith { SaveResult.Saved },
-    ),
-  )
+  val results = transfer.selected.associateWith { key ->
+    if (failed && key == transfer.files.first().key) {
+      SaveResult.Failed("The file is unavailable.")
+    } else {
+      SaveResult.Saved
+    }
+  }
+  return transfer.copy(selected = emptySet(), results = results)
 }
 
 @Preview(name = "Transfer key", device = phone)
@@ -81,10 +102,10 @@ private fun TransferGalleryPreview() {
   val photos = samplePhotos()
   val files = listOf(
     TransferFile("visit-notes", "Visit notes.txt", 248, null),
-    photos[1],
-    photos[2],
-    TransferFile("photo-locations", "Photo locations.txt", 376, null),
     photos[0],
+    photos[1],
+    TransferFile("photo-locations", "Photo locations.txt", 376, null),
+    photos[2],
   ) + photos.drop(3)
 
   PreviewScreen(
@@ -92,7 +113,7 @@ private fun TransferGalleryPreview() {
       id = "preview",
       secure = true,
       files = files,
-      selected = files.take(3).mapTo(mutableSetOf(), TransferFile::slug),
+      selected = files.take(3).mapTo(mutableSetOf(), TransferFile::key),
     ),
   )
 }
@@ -134,7 +155,22 @@ private fun photoTransfer(): GalleryState {
     id = "preview",
     files = photos,
     selected = photos.filterIndexed { index, _ -> index % 2 == 0 }
-      .mapTo(mutableSetOf(), TransferFile::slug),
+      .mapTo(mutableSetOf(), TransferFile::key),
+  )
+}
+
+@Composable
+private fun uploadReview(secure: Boolean): GalleryState {
+  val photos = samplePhotos()
+  val files = (if (secure) photos.reversed() else photos.drop(3) + photos.take(3)).map {
+    it.copy(uuid = null, localKey = "upload-${it.key}")
+  }
+  return GalleryState(
+    id = "preview",
+    secure = secure,
+    send = SendState(deadline),
+    files = files,
+    selected = files.take(4).mapTo(mutableSetOf(), TransferFile::key),
   )
 }
 
@@ -144,19 +180,19 @@ private fun samplePhotos(): List<TransferFile> {
   return remember(context) {
     fun photo(name: String, resource: Int) =
       TransferFile(
-        slug = resource.toString(),
+        uuid = resource.toString(),
         filename = "$name.jpg",
         size = null,
         thumbnailUrl = "android.resource://${context.packageName}/$resource",
       )
 
     listOf(
-      photo("okndmrcn", R.drawable.preview_okndmrcn),
-      photo("rahimegul", R.drawable.preview_rahimegul),
-      photo("Robert Hrovat", R.drawable.preview_robert_hrovat),
-      photo("Fatma Kaya", R.drawable.preview_fatma_kaya),
-      photo("Eitan Rudinsky", R.drawable.preview_eitan_rudinsky),
-      photo("Aslak Sonderland", R.drawable.preview_aslak_sonderland),
+      photo("Waterfront", R.drawable.preview_rahimegul),
+      photo("Hillside", R.drawable.preview_okndmrcn),
+      photo("Mountain trail", R.drawable.preview_robert_hrovat),
+      photo("Lake view", R.drawable.preview_eitan_rudinsky),
+      photo("Harbour", R.drawable.preview_fatma_kaya),
+      photo("Morning mist", R.drawable.preview_aslak_sonderland),
     )
   }
 }
@@ -168,25 +204,22 @@ private fun PreviewScreen(state: GalleryState, dialog: @Composable () -> Unit = 
 
   val imageHandler =
     remember(resources) {
+      // The cover and its tile share the same decoded sample.
+      val images = ConcurrentHashMap<Int, coil3.Image>()
       AsyncImagePreviewHandler { request ->
         val resource = request.data.toString().substringAfterLast('/').toInt()
 
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        images.computeIfAbsent(resource) {
+          val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+          BitmapFactory.decodeResource(resources, resource, options)
+          val longestSide = maxOf(options.outWidth, options.outHeight)
+          var sample = 1
+          while (longestSide / sample > 1600) sample *= 2
 
-        BitmapFactory.decodeResource(resources, resource, options)
-
-        val longestSide = maxOf(options.outWidth, options.outHeight)
-
-        var sampleSize = 1
-
-        while (longestSide / sampleSize > 1600) {
-          sampleSize *= 2
+          options.inJustDecodeBounds = false
+          options.inSampleSize = sample
+          BitmapFactory.decodeResource(resources, resource, options).asImage()
         }
-
-        options.inJustDecodeBounds = false
-        options.inSampleSize = sampleSize
-
-        BitmapFactory.decodeResource(resources, resource, options).asImage()
       }
     }
 

@@ -138,7 +138,8 @@ class MainActivity : ComponentActivity() {
 
         val documents = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
           val resolver = applicationContext.contentResolver
-          model.sender.picked(uris.distinct().map { uri -> { resolver.uploadFile(uri) } })
+          val sources = uris.associate { uri -> uri.toString() to { resolver.uploadFile(uri) } }
+          model.sender.picked(sources)
         }
 
         val cleanupAccess = rememberLauncherForActivityResult(StartActivityForResult()) { result ->
@@ -176,7 +177,7 @@ class MainActivity : ComponentActivity() {
           onDeduplicate = model::deduplicate,
           onChoose = {
             if (model.sender.startPicker()) {
-              launchSystemActivity({ model.sender.picked(emptyList(), unavailable = true) }) {
+              launchSystemActivity(model.sender::pickerUnavailable) {
                 documents.openChild(arrayOf("*/*"))
               }
             }

@@ -72,6 +72,39 @@ class DeduplicatorTest {
     }
 
     @Test
+    fun conflictingRowsAreSkippedBothBeforeAndAfterConfirmation() = runBlocking {
+        storage.add("a", 1)
+        storage.add("b", 2)
+        val keeper = storage.files.last()
+        val plan = cleanup.scan(folder, DeleteOrder.OLDEST_FIRST) { _, _ -> }
+        storage.files.add(0, keeper.copy(modified = 99))
+        storage.files.add(keeper)
+        storage.reads.clear()
+
+        val rescanned = cleanup.scan(folder, DeleteOrder.OLDEST_FIRST) { _, _ -> }
+        assertEquals(1, rescanned.skipped)
+        assertEquals(0, rescanned.count)
+        assertEquals(0, cleanup.delete(plan) { _, _ -> })
+        assertTrue(storage.reads.isEmpty())
+        assertTrue(storage.removed.isEmpty())
+    }
+
+    @Test
+    fun tiedTimestampsUseNameThenUriInBothDirections() = runBlocking {
+        storage.add("b", 1)
+        storage.add("a", 1)
+        storage.add("c", 1)
+        storage.files.replaceAll { it.copy(name = if (it.uri == "a") "z" else "a") }
+        for ((order, expected) in listOf(
+            DeleteOrder.OLDEST_FIRST to "a", DeleteOrder.NEWEST_FIRST to "b",
+        )) {
+            val plan = cleanup.scan(folder, order) { _, _ -> }
+            assertEquals(2, plan.count)
+            assertTrue(plan.duplicates.all { it.keep.uri == expected })
+        }
+    }
+
+    @Test
     fun keepsOldestAndContinuesWhenOneDeletionFails() = runBlocking {
         storage.add("a", 1)
         storage.add("b", 2)

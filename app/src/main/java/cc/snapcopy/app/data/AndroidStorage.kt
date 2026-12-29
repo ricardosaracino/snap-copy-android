@@ -184,37 +184,6 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
       ?: throw IOException("Could not create a file in Downloads.")
   }
 
-  private fun writeContents(
-    uri: Uri,
-    source: InputStream,
-    length: Long?,
-    requests: TransferRequests,
-    progress: (Long) -> Unit,
-  ) {
-    val output = resolver.openOutputStream(uri, "w")
-      ?: throw IOException("Could not open the output file.")
-
-    output.use {
-      val buffer = ByteArray(64 * 1024)
-      var bytes = 0L
-      while (true) {
-        requests.checkActive()
-        val count = source.read(buffer)
-        if (count == -1) break
-        if (length != null && count > length - bytes) {
-          throw IOException("The download exceeded the expected size.")
-        }
-        it.write(buffer, 0, count)
-        bytes += count
-        progress(bytes)
-      }
-      if (length != null && bytes != length) {
-        throw IOException("The download ended before the file was complete.")
-      }
-    }
-    requests.checkActive()
-  }
-
   override fun write(
     destination: Destination,
     name: String,
@@ -236,7 +205,11 @@ class AndroidStorage(context: Context) : FolderAccess, OriginalWriter {
     }
 
     try {
-      writeContents(uri, source, length, requests, progress)
+      val output = resolver.openOutputStream(uri, "w")
+        ?: throw IOException("Could not open the output file.")
+      output.use { requests.copyOriginal(source, it, length, progress) }
+      requests.checkActive()
+
       if (destination == Destination.Downloads && Build.VERSION.SDK_INT >= 29) {
         val values = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
 

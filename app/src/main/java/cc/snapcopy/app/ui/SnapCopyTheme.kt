@@ -112,22 +112,22 @@ internal fun ThemeDialog(
     current = systemColors,
     onContinue = onSelect,
     onCancel = onDismiss,
-  ) { choice, select ->
+  ) {
     DialogOption(
+      value = false,
       label = "Snap Copy",
-      active = choice == false,
       description = "Fuchsia on charcoal",
       icon = R.drawable.ic_palette,
-    ) { select(false) }
+    )
     DialogOption(
+      value = true,
       label = "System",
-      active = choice == true,
       description = if (Build.VERSION.SDK_INT >= 31) {
         "Use your device’s colors and light or dark mode"
       } else {
         "Follow your device’s light or dark mode"
       },
       icon = R.drawable.ic_palette,
-    ) { select(true) }
+    )
   }
 }

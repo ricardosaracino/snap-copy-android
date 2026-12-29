@@ -39,7 +39,7 @@ Check the [Play release requirements](../README.md#play-release-and-verified-lin
 
 ## Verify the release APK
 
-Use a device or emulator without a debug install of Snap Copy. The optimized build needs both the bundled QR decoder and the native libraries used for Secure Share. Use a temporary save folder containing only test files.
+Use a dedicated test device or emulator without a debug install of Snap Copy. Verify that the test service supports the [file UUID contract](../handoffs/file-uuids.md) on `/api/v2` before testing transfers. The optimized build needs both the bundled QR decoder and the native libraries used for Secure Share. Use a temporary save folder containing only test files.
 
 ```powershell
 adb install -r releases/latest/download/snapcopy.apk
@@ -48,9 +48,11 @@ adb install -r releases/latest/download/snapcopy.apk
 1. Tap **Scan**. On a fresh install, deny the camera request once, then tap **Allow camera** and grant access. Close and reopen the scanner, then rotate the device.
 2. Scan an unrelated QR code. The scanner should show a warning and stay open.
 3. Turn off networking and scan a valid Standard Share code. The app should return to the transfer screen with a connection error. Reconnect and tap **Retry** to load the files.
-4. For a live check, create a temporary transfer using the [six sample photos](../app/src/debug/res/drawable-nodpi/). Scan its QR code, download all six and compare their SHA-256 hashes with the originals. Remove the temporary transfer when finished.
+4. For a live check, create a temporary transfer using the [six sample photos](../app/src/debug/res/drawable-nodpi/). Scan its QR code, download all six and compare their SHA-256 hashes with the originals. Replace a photo with a different file of the same name and refresh. Check that the replacement starts selected with a fresh preview and the first download remains on the device. Remove the temporary transfer when finished.
 5. Open a test Secure Share link created with a four-character key. Check that an incorrect key leaves the prompt open. Enter the correct key, verify a preview, save a file and compare it with the original. Tap **Lock** and confirm you need the key to reopen the gallery.
 6. Download the same sample twice into the temporary folder. Tap **Dedup**, select **Keep newest** and tap **Continue**. Cancel the review and confirm both copies remain. Repeat the scan and tap **Delete**. Verify that one dialog shows the scan, review, deletion progress and result. Confirm that the newer copy and unrelated files remain. Scan again and check that **No duplicates found** appears in the same dialog.
+7. Scan a private **Standard Copy** QR code from a test computer. Choose two documents, then pick one of them again. Confirm only two rows appear, deselect one and tap **Upload**. Verify the computer receives only the selected original. Send the remaining file and check the first keeps its **Sent** badge.
+8. Repeat with **Secure Copy** and a new key. Open the received file with that key and check its contents match. Check the preview when one was available on the phone. Close the upload link and confirm it can no longer accept files.
 
 ## Publish on GitHub
 

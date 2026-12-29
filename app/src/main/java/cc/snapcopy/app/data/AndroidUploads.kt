@@ -8,7 +8,9 @@ import android.provider.OpenableColumns
 import android.util.Size
 import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
-import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+
+private val nextSelection = AtomicLong()
 
 // Use the transient document grant only. Never resolve a picker result to a filesystem path.
 internal fun ContentResolver.uploadFile(uri: Uri): UploadFile {
@@ -26,13 +28,13 @@ internal fun ContentResolver.uploadFile(uri: Uri): UploadFile {
   }
 
   val filename = outputFilename(null, name ?: "file").replace('"', '_')
-  val sourceId = uri.toString()
   val image = getType(uri)?.startsWith("image/") == true
   val file = TransferFile(
-    slug = UUID.randomUUID().toString(),
+    uuid = null,
+    localKey = "upload-${nextSelection.incrementAndGet()}",
     filename = filename,
     size = size,
-    thumbnailUrl = if (image) sourceId else null,
+    thumbnailUrl = if (image) uri.toString() else null,
   )
 
   val preview: (() -> ByteArray?)? = if (image && Build.VERSION.SDK_INT >= 29) {
@@ -40,7 +42,7 @@ internal fun ContentResolver.uploadFile(uri: Uri): UploadFile {
   } else {
     null
   }
-  return UploadFile(file, sourceId, preview) {
+  return UploadFile(file, preview) {
     openInputStream(uri) ?: throw FileNotFoundException()
   }
 }

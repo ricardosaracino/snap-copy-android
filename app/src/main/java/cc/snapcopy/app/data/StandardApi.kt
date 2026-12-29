@@ -6,18 +6,22 @@ import org.json.JSONObject
 import java.io.IOException
 import java.time.Instant
 
-class StandardApi(writer: OriginalWriter, base: HttpUrl = apiBase) : TransferApi(writer, base) {
+class StandardApi(
+  writer: OriginalWriter,
+  base: HttpUrl = apiBase,
+  now: () -> Instant = Instant::now,
+) : TransferApi(writer, base, now = now) {
 
   override fun entry(
     id: String,
-    slug: String,
+    uuid: String,
     file: JSONObject,
     expiresAt: Instant?,
   ) = TransferFile(
-    slug,
+    uuid,
     (file.opt("filename") as? String)?.takeIf { it.isNotBlank() } ?: "download",
     file.optLong("size", -1).takeIf { it >= 0 },
-    previewUrl(file.opt("thumbnailLargeUrl") as? String),
+    previewUrl(id, uuid, file),
     expiresAt,
   )
 
@@ -36,29 +40,16 @@ class StandardApi(writer: OriginalWriter, base: HttpUrl = apiBase) : TransferApi
     return Original(name, length ?: file.size, response.body.byteStream())
   }
 
-  private fun previewUrl(path: String?): String? {
-    if (path.isNullOrBlank() || path.startsWith("//")) {
-      return null
-    }
+  private fun previewUrl(id: String, uuid: String, file: JSONObject): String? {
+    val large = file.opt("thumbnailLargeUrl") as? String
+    val path = large ?: file.opt("thumbnailUrl") as? String ?: return null
+    if (path.isBlank() || path.startsWith("//")) return null
 
-    val url =
-      base.resolve(
-        if (path.startsWith(base.encodedPath)) {
-          path
-        } else {
-          path.removePrefix("/")
-        },
-      ) ?: return null
-
-    return url
-      .takeIf {
-        (it.scheme == base.scheme) &&
-          (it.host == base.host) &&
-          (it.port == base.port) &&
-          it.username.isEmpty() &&
-          it.password.isEmpty() &&
-          it.encodedPath.startsWith(base.encodedPath)
-      }
-      ?.toString()
+    val expected = base.newBuilder().addPathSegment("thumbnail")
+    if (large != null) expected.addPathSegment("large")
+    val url = expected.addPathSegment(id).addPathSegment(uuid).build()
+    val relative = if (path.startsWith(base.encodedPath)) path else path.removePrefix("/")
+    // Accept only this origin, API version, transfer and file. Never load an arbitrary URL.
+    return url.toString().takeIf { base.resolve(relative) == url }
   }
 }

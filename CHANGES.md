@@ -4,13 +4,20 @@
 
 ### Added
 
-- Document the [file UUID migration](handoffs/file-uuids.md) for Reverse Copy uploads, gallery selection and downloads.
 - Document proposed Android features and their acceptance tests in the [implementation handoffs](handoffs/README.md).
 - Add Reverse Copy for Standard Copy and Secure Copy. Scan a private upload QR code or open its link, choose files and review the selection in the gallery before uploading. The gallery heading shows the sending mode above the file counts and deadline. Track progress, cancel and retry failed uploads.
 - Generate a six-word Secure Copy passphrase on the device or enter a key. Show or hide each field independently and require a matching confirmation before continuing.
 
+### Improved
+
+- Skip repeated document picks before querying the provider. Keep existing selections and upload results when adding more files.
+- Reuse gallery selections and results on metadata-only refreshes. Reduce allocations when scanning folders with many unique files.
+
 ### Fixed
 
+- Track each file by its server UUID so a replacement with the same name, size and expiry starts with a fresh selection, preview and download result. Keep previously saved copies on the device.
+- Ignore late progress from cancelled or completed batches. Check file expiry again when a download response arrives, before opening the destination.
+- Skip conflicting folder entries during duplicate scans and recheck them after confirmation, before deleting any copy.
 - Hide the upload percentage after a file fails so later uploads don’t count the failed file as fully transferred. Keep the sent, failed and ignored counts visible.
 
 ### Security
@@ -19,13 +26,16 @@
 
 ### Technical Changes
 
-- Check the computer’s private upload link and deadline through API 2.1.0. Stream selected documents to the existing transfer.
-- Add transfer, encryption, picker and UI regression tests and update the architecture, privacy documentation and screenshots.
-- Share progress tracking, retry rules, key validation and filename handling across transfers. Use the same option labels and dialog rendering throughout the gallery.
-- Simplify storage writes, consolidate test setup and cover partial upload failures, retry priority and filename fallbacks. Standardize Kotlin, Gradle and resource formatting.
+- Check the computer’s private upload link and deadline through API v2. Stream selected documents to the existing transfer.
+- Add transfer, encryption, picker and UI regression tests. Cover repeated picks, delayed responses, conflicting file information and cancellation across batches.
+- Update the architecture diagram, privacy documentation, handoffs and signed APK checklist. Generate the README and Google Play screenshots together from Compose previews, including secure uploads and failed downloads.
+- Share progress tracking, retry rules, key validation and filename handling across transfers. Share pending selection and accessibility state across choice dialogs. Use theme typography for gallery captions, badges and counts.
+- Reuse one download buffer per batch and clear it after each file, including failures and cancellations. Consolidate test setup and cover partial uploads, retry priority and filename fallbacks. Standardize Kotlin, Gradle and resource formatting.
 - Update AndroidX Activity Compose to 1.13.1, Core KTX to 1.20.0, JNA to 5.19.1 and the JSON-java test dependency to 20261213.
 - Document why duplicate cleanup in Downloads requires All files access on Android 11 and newer. Limit the lint exception to that permission and verify that saving files and checking a granted folder work without it.
-- Set the Android version to 2.1.0 (code 17).
+- Require [file UUIDs](handoffs/file-uuids.md) in API v2 listings and upload responses. Use them for file requests and keep the encrypted filename for Secure Copy authentication. Deploy the matching API before rolling out this client.
+- Test malformed and repeated UUIDs, stale requests, late results, secure previews and upload retries after lost responses.
+- Set the Android version to 2.1.1 (code 18).
 
 ## [2.0.4] - Draft
 
@@ -131,7 +141,7 @@
 
 ### Technical Changes
 
-- Migrate downloads to API v2. Use the API’s `slug` field for gallery selection, previews, downloads and retries. Share request handling, progress, cancellation and storage between Standard Share and Secure Share. Add LazySodium Android and JNA and cover the web client’s v2 compatibility vectors.
+- Migrate downloads to API v2. Use the API’s file identifier for gallery selection, previews, downloads and retries. Share request handling, progress, cancellation and storage between Standard Share and Secure Share. Add LazySodium Android and JNA and cover the web client’s v2 compatibility vectors.
 - Compare same-size files using SHA-256, then verify the contents of both copies and recheck folder access and file metadata before deletion. Skip unreadable or changed files.
 - Reuse one adaptive launcher icon and omit three unused native binaries from the APK.
 - Share save location handling, reuse gallery gradients and keep file status labels consistent with accessibility descriptions.

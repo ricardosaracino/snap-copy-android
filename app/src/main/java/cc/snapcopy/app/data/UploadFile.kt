@@ -13,20 +13,23 @@ import java.io.InputStream
 
 private const val maxStandardFilenameBytes = 191
 
-/** The local gallery key is unrelated to the server slug. Reuse encrypted names on retry. */
+/** The selection stays local. Reuse the same encrypted multipart name on every retry. */
 internal class UploadFile(
   val file: TransferFile,
-  val sourceId: String,
   private val preview: (() -> ByteArray?)? = null,
   private val open: () -> InputStream,
 ) {
+
+  init {
+    require(file.uuid == null)
+  }
 
   var encryptedName: String? = null
     private set
 
   fun renamed(name: String): UploadFile {
     if (name == file.filename) return this
-    return UploadFile(file.copy(filename = name), sourceId, preview, open)
+    return UploadFile(file.copy(filename = name), preview, open)
   }
 
   fun multipart(keys: SecureKeys?, progress: (Long) -> Unit): MultipartBody {
@@ -35,14 +38,15 @@ internal class UploadFile(
     if (name.encodeToByteArray().size > maxBytes) {
       throw ReverseError(400, "FILENAME_TOO_LONG")
     }
-    val slug = if (keys == null) {
+    val multipartName = if (keys == null) {
       name
     } else {
       encryptedName ?: keys.encryptName(name).also { encryptedName = it }
     }
 
     val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-    body.addFormDataPart("file", slug, UploadBody(open, file.size, keys, slug, false, progress))
+    val original = UploadBody(open, file.size, keys, multipartName, false, progress)
+    body.addFormDataPart("file", multipartName, original)
     if (keys != null && preview != null) {
       val bytes = try {
         preview.invoke()
@@ -50,8 +54,9 @@ internal class UploadFile(
         null
       }
       if (bytes != null && bytes.size in 1..chunkSize) {
-        val part = UploadBody({ bytes.inputStream() }, bytes.size.toLong(), keys, slug, true) {}
-        body.addFormDataPart("thumbnail", slug, part)
+        val part =
+          UploadBody({ bytes.inputStream() }, bytes.size.toLong(), keys, multipartName, true) {}
+        body.addFormDataPart("thumbnail", multipartName, part)
       }
     }
     return body.build()
@@ -62,7 +67,7 @@ private class UploadBody(
   private val open: () -> InputStream,
   private val size: Long?,
   private val keys: SecureKeys?,
-  private val slug: String,
+  private val multipartName: String,
   private val preview: Boolean,
   private val progress: (Long) -> Unit,
 ) : RequestBody() {
@@ -115,7 +120,7 @@ private class UploadBody(
     val length = LongArray(1)
     var total = 0L
     try {
-      val (header, context) = keys.startUpload(state, slug, preview)
+      val (header, context) = keys.startUpload(state, multipartName, preview)
       sink.write(header)
       do {
         val final = !input.request(capacity + 1L)

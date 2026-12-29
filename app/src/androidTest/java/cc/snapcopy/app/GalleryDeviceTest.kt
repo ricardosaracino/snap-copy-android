@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
@@ -39,11 +40,13 @@ import cc.snapcopy.app.ui.SnapCopyScreen
 import cc.snapcopy.app.ui.SnapCopyTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 @RunWith(AndroidJUnit4::class)
@@ -51,36 +54,52 @@ class GalleryDeviceTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
+    private val previews = mutableListOf<File>()
+    private val toasts = mutableListOf<String>()
+
+    @After
+    fun removePreviews() {
+        previews.forEach { it.delete() }
+    }
+
+    private fun documents() = List(60) { TransferFile("doc-$it", "$it.pdf", 10, null) }
+
+    private fun previewFile() =
+        File.createTempFile("preview", ".png", compose.activity.cacheDir).also(previews::add)
+
     private fun photo(
         key: String,
         width: Int,
         height: Int,
         filename: String = "$key.jpg"
     ): TransferFile {
-        val output = File.createTempFile("preview", ".png", compose.activity.cacheDir)
-        writePhoto(output, width, height)
+        val output = previewFile()
+        output.writeBytes(photoBytes(width, height))
         return TransferFile(key, filename, 12, Uri.fromFile(output).toString())
     }
 
-    private fun writePhoto(output: File, width: Int, height: Int) {
+    private fun photoBytes(width: Int, height: Int): ByteArray {
         val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        image.eraseColor(android.graphics.Color.rgb(56, 90, 72))
-        output.outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        image.recycle()
+        try {
+            image.eraseColor(android.graphics.Color.rgb(56, 90, 72))
+            val output = ByteArrayOutputStream()
+            check(image.compress(Bitmap.CompressFormat.PNG, 100, output))
+            return output.toByteArray()
+        } finally {
+            image.recycle()
+        }
     }
 
     @Test
     fun securePreviewRendersInBothTheCoverAndItsTile() {
-        val output = File.createTempFile("secure-preview", ".png", compose.activity.cacheDir)
-        writePhoto(output, 120, 60)
-        val bytes = output.readBytes()
+        val bytes = photoBytes(120, 60)
         var loads = 0
         val image = TransferFile("image", "private.png", bytes.size.toLong(), null) {
             loads++
             bytes
         }
         val screen = mutableStateOf(GalleryState(id = "share", secure = true, files = listOf(image)))
-        showRefreshGallery(screen) {}
+        showGallery(screen)
         compose.waitUntil(10_000) {
             val tile = compose.onNodeWithTag("tile-image").fetchSemanticsNode().size
             kotlin.math.abs(tile.width - 2 * tile.height) <= 2
@@ -98,7 +117,7 @@ class GalleryDeviceTest {
             awaitCancellation()
         }
         val screen = mutableStateOf(GalleryState(id = "share", secure = true, files = listOf(image)))
-        showRefreshGallery(screen) {}
+        showGallery(screen)
         compose.onNodeWithTag("tile-secure").assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(1, requests.size)
@@ -127,7 +146,7 @@ class GalleryDeviceTest {
             GalleryState(
                 id = "ui",
                 files = listed,
-                selected = listed.mapTo(mutableSetOf(), TransferFile::slug)
+                selected = listed.mapTo(mutableSetOf(), TransferFile::key)
             ),
         )
         compose.setContent {
@@ -137,20 +156,10 @@ class GalleryDeviceTest {
                         .width(340.dp)
                         .fillMaxHeight()
                 ) {
-                    SnapCopyScreen(
-                        state = screen.value,
-                        onBack = {},
-                        onToggle = { key ->
-                            val state = screen.value
-                            screen.value = state.copy(selected = state.selected - key)
-                        },
-                        onDownload = {},
-                        onOption = {},
-                        onScan = {},
-                        onCancel = {},
-                        onRetryList = {},
-                        onFailure = {},
-                    ) {}
+                    Gallery(screen.value, onToggle = { key ->
+                        val state = screen.value
+                        screen.value = state.copy(selected = state.selected - key)
+                    })
                 }
             }
         }
@@ -189,7 +198,7 @@ class GalleryDeviceTest {
 
     @Test
     fun refreshRecoversAMissingPreviewAndReloadsAReplacementAtTheSameUrl() {
-        val output = File.createTempFile("recover", ".png", compose.activity.cacheDir)
+        val output = previewFile()
         val file = TransferFile("image", "image.png", 12, Uri.fromFile(output).toString())
         val screen = mutableStateOf(
             GalleryState(
@@ -198,61 +207,65 @@ class GalleryDeviceTest {
                 selected = setOf("image")
             )
         )
-        compose.setContent {
-            SnapCopyTheme {
-                SnapCopyScreen(
-                    state = screen.value,
-                    onBack = {}, onToggle = {}, onDownload = {}, onOption = {}, onScan = {},
-                    onCancel = {}, onRetryList = {}, onFailure = {},
-                ) {}
-            }
-        }
+        showGallery(screen)
 
         // The empty file fails to decode. A refresh must retry even if the list is identical.
         compose.waitUntil(10_000) {
             compose.onAllNodesWithTag("brand-cover", useUnmergedTree = true).fetchSemanticsNodes()
                 .isNotEmpty()
         }
-        writePhoto(output, 120, 60)
+        output.writeBytes(photoBytes(120, 60))
         compose.runOnIdle { screen.value = screen.value.copy(listRevision = 1) }
 
-        fun waitForAspect(expected: Float) {
+        fun waitForAspect(key: String, expected: Float) {
             compose.waitUntil(10_000) {
-                val size = compose.onNodeWithTag("tile-image").fetchSemanticsNode().size
+                val size = compose.onNodeWithTag("tile-$key").fetchSemanticsNode().size
                 kotlin.math.abs(size.width.toFloat() / size.height - expected) < .05f
             }
-            compose.onNodeWithTag("cover-image", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithTag("cover-$key", useUnmergedTree = true).assertIsDisplayed()
         }
 
-        waitForAspect(2f)
-        writePhoto(output, 120, 90)
+        waitForAspect(file.key, 2f)
+        output.writeBytes(photoBytes(120, 90))
+        val replacement = file.copy(uuid = "c11b5bb1-2389-4fc0-89b5-f8c182cb37c7")
         compose.runOnIdle {
-            screen.value = screen.value.copy(files = listOf(file.copy(size = 24)), listRevision = 2)
+            screen.value = screen.value.withFiles(listOf(replacement)).copy(listRevision = 2)
         }
-        waitForAspect(4f / 3)
+        waitForAspect(replacement.key, 4f / 3)
+        compose.onNodeWithTag("tile-image").assertDoesNotExist()
     }
 
-    private val toasts = mutableListOf<String>()
+    @Composable
+    private fun Gallery(
+        state: GalleryState,
+        onBack: () -> Unit = {},
+        onToggle: (String) -> Unit = {},
+        onCancel: () -> Unit = {},
+        onRefresh: () -> Unit = {},
+    ) {
+        SnapCopyScreen(
+            state = state,
+            onBack = onBack,
+            onToggle = onToggle,
+            onDownload = {},
+            onOption = {},
+            onScan = {},
+            onCancel = onCancel,
+            onRetryList = onRefresh,
+            showToast = { toasts.add(it) },
+            onFailure = {},
+            onDismissNotice = {},
+        )
+    }
 
-    private fun showRefreshGallery(
+    private fun showGallery(
         state: State<GalleryState>,
         onBack: () -> Unit = {},
-        onRefresh: () -> Unit
+        onRefresh: () -> Unit = {},
     ) {
         compose.setContent {
             SnapCopyTheme {
-                SnapCopyScreen(
-                    state = state.value,
-                    onBack = onBack,
-                    onToggle = {},
-                    onDownload = {},
-                    onOption = {},
-                    onScan = {},
-                    onCancel = {},
-                    onRetryList = onRefresh,
-                    showToast = { toasts.add(it) },
-                    onFailure = {},
-                ) {}
+                Gallery(state.value, onBack = onBack, onRefresh = onRefresh)
             }
         }
     }
@@ -261,7 +274,7 @@ class GalleryDeviceTest {
     fun pullDownExpandsTheCoverAndRefreshesAnEmptyTransfer() {
         val state = mutableStateOf(GalleryState(id = "empty"))
         var refreshes = 0
-        showRefreshGallery(state) { refreshes++ }
+        showGallery(state) { refreshes++ }
 
         val grid = compose.onNodeWithTag("gallery")
         val expandedTop = grid.getUnclippedBoundsInRoot().top
@@ -281,7 +294,7 @@ class GalleryDeviceTest {
     fun backAndOptionsStayAlignedAsTheCoverCollapses() {
         val file = photo("header", 120, 90)
         val screen = mutableStateOf(GalleryState(id = "photos", files = listOf(file)))
-        showRefreshGallery(screen) {}
+        showGallery(screen)
         val back = compose.onNodeWithContentDescription("Back")
         val options = compose.onNodeWithContentDescription("Options")
         val header = compose.onNodeWithTag("gallery-header")
@@ -315,7 +328,7 @@ class GalleryDeviceTest {
         val state = mutableStateOf(GalleryState(id = "photos", files = listOf(file)))
         var refreshes = 0
         var backs = 0
-        showRefreshGallery(state, onBack = { backs++ }) {
+        showGallery(state, onBack = { backs++ }) {
             refreshes++
             state.value = state.value.copy(refreshing = true)
         }
@@ -343,10 +356,10 @@ class GalleryDeviceTest {
 
     @Test
     fun headerPullRefreshesInPlaceWithTheCoverCollapsed() {
-        val files = List(60) { TransferFile("doc-$it", "$it.pdf", 10, null) }
+        val files = documents()
         val state = mutableStateOf(GalleryState(id = "docs", files = files))
         var refreshes = 0
-        showRefreshGallery(state) {
+        showGallery(state) {
             refreshes++
             state.value = state.value.copy(refreshing = true)
         }
@@ -387,10 +400,10 @@ class GalleryDeviceTest {
 
     @Test
     fun foregroundLoadingHidesGalleryAndRestoresScrollWhenReady() {
-        val files = List(60) { TransferFile("doc-$it", "$it.pdf", 10, null) }
+        val files = documents()
         val gallery = GalleryState(id = "docs", files = files)
         val state = mutableStateOf(gallery)
-        showRefreshGallery(state) {}
+        showGallery(state)
         compose.onNodeWithTag("gallery").performScrollToKey("doc-30")
         val tile = compose.onNodeWithTag("tile-doc-30")
         val top = tile.assertIsDisplayed().getUnclippedBoundsInRoot().top
@@ -407,10 +420,10 @@ class GalleryDeviceTest {
 
     @Test
     fun gridDragScrollsBeforeItCanRefresh() {
-        val files = List(60) { TransferFile("doc-$it", "$it.pdf", 10, null) }
+        val files = documents()
         val state = mutableStateOf(GalleryState(id = "docs", files = files))
         var refreshes = 0
-        showRefreshGallery(state) { refreshes++ }
+        showGallery(state) { refreshes++ }
         val grid = compose.onNodeWithTag("gallery")
         grid.performScrollToKey("doc-30")
         fun position() = grid.fetchSemanticsNode()
@@ -429,7 +442,7 @@ class GalleryDeviceTest {
     fun headerRefreshFailureShowsRetryAndOnlySuccessConfirms() {
         val state = mutableStateOf(GalleryState(id = "empty"))
         var refreshes = 0
-        showRefreshGallery(state) {
+        showGallery(state) {
             refreshes++
             state.value = if (refreshes == 1) {
                 state.value.copy(refreshError = "Offline")
@@ -471,20 +484,10 @@ class GalleryDeviceTest {
                 )
             ) {
                 SnapCopyTheme {
-                    SnapCopyScreen(
-                        state = screen.value,
-                        onBack = {},
-                        onToggle = {},
-                        onDownload = {},
-                        onOption = {},
-                        onScan = {},
-                        onCancel = {
-                            cancelled = true
-                            screen.value = screen.value.copy(progress = null)
-                        },
-                        onRetryList = {},
-                        onFailure = {},
-                    ) {}
+                    Gallery(screen.value, onCancel = {
+                        cancelled = true
+                        screen.value = screen.value.copy(progress = null)
+                    })
                 }
             }
         }

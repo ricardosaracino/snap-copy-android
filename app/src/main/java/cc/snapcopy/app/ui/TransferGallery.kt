@@ -108,12 +108,6 @@ private fun coverTitleStyle(collapse: Float) = LocalTextStyle.current.copy(
 )
 
 @Composable
-private fun coverCountStyle() = LocalTextStyle.current.copy(
-  fontSize = 14.sp,
-  fontWeight = FontWeight.Normal,
-)
-
-@Composable
 internal fun TransferGallery(
   state: GalleryState,
   counts: String,
@@ -181,14 +175,13 @@ internal fun TransferGallery(
       val titleStyle = coverTitleStyle(1f)
       val direction = LocalLayoutDirection.current
       val sides = safe.calculateLeftPadding(direction) + safe.calculateRightPadding(direction)
-      val countStyle = coverCountStyle()
-      val deadlineStyle = MaterialTheme.typography.bodyMedium
+      val bodyStyle = MaterialTheme.typography.bodyMedium
       with(density) {
         val space = (width - sides - collapsedInset * 2).roundToPx()
         val bounds = Constraints(maxWidth = space.coerceAtLeast(1))
         val title = measurer.measure(upload.title, titleStyle, constraints = bounds)
-        val summary = measurer.measure(counts, countStyle, maxLines = 1)
-        val deadline = measurer.measure(upload.deadline, deadlineStyle, constraints = bounds)
+        val summary = measurer.measure(counts, bodyStyle, maxLines = 1)
+        val deadline = measurer.measure(upload.deadline, bodyStyle, constraints = bounds)
         (title.size.height + summary.size.height + deadline.size.height).toDp() +
           collapsedPadding * 2
       }
@@ -312,7 +305,7 @@ internal fun TransferGallery(
 
         items(
           tiles,
-          key = { (file) -> file.slug },
+          key = { (file) -> file.key },
           contentType = { "file" },
           span = { (val span) -> GridItemSpan(span) },
         ) { (val file, val rowRatio) ->
@@ -322,8 +315,8 @@ internal fun TransferGallery(
             file,
             file.hasPreview(aspects),
             Modifier.height(height),
-            file.slug in selected,
-            results[file.slug],
+            file.key in selected,
+            results[file.key],
             locked,
             onAspect,
             onToggle,
@@ -394,6 +387,7 @@ private fun Preview(
             memoryCachePolicy(CachePolicy.DISABLED)
           }
         }
+        .memoryCacheKeyExtra("fileUuid", file.uuid)
         .memoryCacheKeyExtra("size", file.size?.toString())
         .memoryCacheKeyExtra("expiresAt", file.expiresAt?.toString())
         .diskCachePolicy(CachePolicy.DISABLED)
@@ -447,13 +441,13 @@ internal fun TransferCover(
       .background(Color(0xFF09090B)),
   ) {
     if (file != null) {
-      // A replacement can keep its slug and URL. Restart the preview for the new file.
+      // Dispose the old request when the cover changes or the session locks.
       key(file) {
         Preview(
           file,
           Modifier
             .fillMaxSize()
-            .testTag("cover-${file.slug}"),
+            .testTag("cover-${file.key}"),
           onAspect,
           sharedPreview,
         )
@@ -504,7 +498,7 @@ internal fun TransferCover(
           Text(
             counts,
             color = Color.White,
-            style = coverCountStyle(),
+            style = MaterialTheme.typography.bodyMedium,
             maxLines = if (collapse == 1f) 1 else Int.MAX_VALUE,
             overflow = TextOverflow.Ellipsis,
           )
@@ -530,7 +524,7 @@ private fun FileTile(
   onFailure: (String) -> Unit,
   sharedPreview: State<ByteArray?>?,
 ) {
-  val key = file.slug
+  val key = file.key
 
   val action =
     when (result) {
@@ -600,8 +594,7 @@ private fun FileTile(
           .padding(horizontal = 10.dp, vertical = 7.dp)
           .clearAndSetSemantics {},
       color = Color.White,
-      fontSize = 12.sp,
-      fontWeight = FontWeight.Normal,
+      style = MaterialTheme.typography.bodySmall,
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
     )
@@ -664,7 +657,7 @@ private fun Marker(
         tint = color,
       )
 
-      Text(description, color = color, fontSize = 12.sp)
+      Text(description, color = color, style = MaterialTheme.typography.bodySmall)
     }
   }
 }

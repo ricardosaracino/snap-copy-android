@@ -9,25 +9,25 @@ Snap Copy saves original files from [snapcopy.cc](https://snapcopy.cc/) to your 
 
 ## Screenshots
 
-The bottom bar keeps the same button spacing on the home screen, in a Standard Share gallery and in an unlocked Secure Share gallery.
+The screenshots show the home screen, a Standard Share with three photos selected and an unlocked Secure Share with photos and documents.
 
 <p align="center">
   <a href="docs/screenshots/home.png"><img src="docs/screenshots/home.png" width="32%" alt="Home screen with Dedup and Scan centered together"></a>
   <a href="docs/screenshots/before-download.jpg"><img src="docs/screenshots/before-download.jpg" width="32%" alt="Standard Share with three photos selected and Download to the right of Dedup and Scan"></a>
-  <a href="docs/screenshots/transfer-gallery.png"><img src="docs/screenshots/transfer-gallery.png" width="32%" alt="Unlocked Secure Share with Lock, Dedup, Scan and Download in the bottom bar"></a>
+  <a href="docs/screenshots/transfer-gallery.jpg"><img src="docs/screenshots/transfer-gallery.jpg" width="32%" alt="Unlocked Secure Share with Lock, Dedup, Scan and Download in the bottom bar"></a>
 </p>
 
 ## Architecture
 
 [MainActivity](app/src/main/java/cc/snapcopy/app/MainActivity.kt) opens transfer links from Android or the QR scanner.
-[GalleryViewModel](app/src/main/java/cc/snapcopy/app/GalleryViewModel.kt) manages downloads, retries and duplicate cleanup. [GalleryState](app/src/main/java/cc/snapcopy/app/GalleryState.kt) tracks the files, selections, save results and key prompt. When you leave the app, MainActivity passes the saved privacy preference to GalleryViewModel. By default it clears the gallery. If you choose to resume, it keeps the transfer and locks Secure Share.
-Both download modes use [TransferApi](app/src/main/java/cc/snapcopy/app/data/TransferApi.kt). Dashed arrows show the paths specific to Secure Share and Secure Copy.
+[GalleryViewModel](app/src/main/java/cc/snapcopy/app/GalleryViewModel.kt) manages downloads, retries and duplicate cleanup. [GalleryState](app/src/main/java/cc/snapcopy/app/GalleryState.kt) tracks the files, selections, transfer results and key prompt. When you leave the app, MainActivity passes the saved privacy preference to GalleryViewModel. By default it clears the gallery. If you choose to resume, it keeps the transfer and locks Secure Share.
+Both download modes use [TransferApi](app/src/main/java/cc/snapcopy/app/data/TransferApi.kt). Each file in a transfer has a separate UUID. The gallery uses it for selection, previews, downloads and retries. Replacing a file gives it a new UUID and leaves previously saved copies on the device. Dashed arrows show the paths specific to Secure Share and Secure Copy.
 
-[Sender](app/src/main/java/cc/snapcopy/app/Sender.kt) checks the private link, stages documents in the existing gallery and streams the selected originals through [ReverseApi](app/src/main/java/cc/snapcopy/app/data/ReverseApi.kt). Secure Copy publishes the v2 manifest for the existing UUID before sending any ciphertext. Retries reuse the manifest and encrypted filename.
+[Sender](app/src/main/java/cc/snapcopy/app/Sender.kt) checks the private link, stages documents in the existing gallery, skips documents already in the queue and streams the selected originals through [ReverseApi](app/src/main/java/cc/snapcopy/app/data/ReverseApi.kt). Secure Copy publishes the v2 manifest for the transfer UUID before sending any ciphertext. Android validates the returned file UUID and the encrypted filename separately. Retries reuse the local selection, manifest and encrypted filename.
 
 The Web app creates the transfer and displays the private QR code. Android checks the upload window with `GET /api/v2/receive/:uuid?mode=standard` or `mode=secure`. The computer listens for incoming files. Android only needs HTTPS to send them.
 
-[AndroidStorage](app/src/main/java/cc/snapcopy/app/data/AndroidStorage.kt) saves new files in Downloads through MediaStore or writes to a folder selected in Android. For cleanup, MainActivity opens Android settings or the folder picker when needed. [AndroidDuplicateStorage](app/src/main/java/cc/snapcopy/app/data/AndroidDuplicateStorage.kt) reads the granted folder or lists Downloads directly with All files access.
+Each download batch uses one [TransferRequests](app/src/main/java/cc/snapcopy/app/data/TransferRequests.kt) instance for cancellation, folder names and a reusable buffer. The app clears the buffer after each file. [AndroidStorage](app/src/main/java/cc/snapcopy/app/data/AndroidStorage.kt) saves new files in Downloads through MediaStore or writes to a folder selected in Android. For cleanup, MainActivity opens Android settings or the folder picker when needed. [AndroidDuplicateStorage](app/src/main/java/cc/snapcopy/app/data/AndroidDuplicateStorage.kt) reads the granted folder or lists Downloads directly with All files access.
 
 ```mermaid
 flowchart TD
@@ -41,22 +41,28 @@ flowchart TD
   state -->|Render| screen
   activity <-->|Choose files| picker[Android document picker]
   gallery --> sender[Sender]
-  sender --> reverse[ReverseApi]
-  gallery -->|List and download| transfer[TransferApi]
+  sender -->|Stage new documents| state
+  sender -->|Stream selected files| reverse[ReverseApi]
+  gallery -->|List by transfer UUID| transfer[TransferApi]
+  gallery -->|Download by file UUID| transfer
   gallery -->|Choose folder and check access| storage[AndroidStorage]
   storage -->|Save in Downloads| media[MediaStore.Downloads]
   gallery -->|Find and remove duplicates| cleanup[Deduplicator]
   transfer -->|Standard Share| standard[StandardApi]
   transfer -.->|Secure Share| secure[SecureApi]
   transfer -->|Save files| storage
-  standard -->|/api/v2| backend[Snap Copy API]
+  transfer -->|Run HTTP calls| requests[TransferRequests]
+  storage -->|Copy file contents| requests
+  gallery -->|Cancel requests| requests
+  standard -->|/api/v2/download| backend[Snap Copy API]
+  standard -->|/api/v2/thumbnail| backend
   reverse -->|GET /api/v2/receive/:uuid| backend
   reverse -->|POST /api/v2/upload/:uuid| backend
   reverse -.->|PUT /api/v2/secure/manifest/:uuid| backend
   reverse -.->|POST /api/v2/secure/upload/:uuid| backend
   sender -.->|Encrypt on device| keys[SecureKeys]
   secure -.->|/api/v2/secure| backend
-  secure -.->|Decrypt on device| keys
+  secure -.->|Decrypt using the encrypted filename| keys
   cleanup --> local[AndroidDuplicateStorage]
   local -->|All files access| downloads[Download directory]
   local -->|Folder grant| documents[DocumentsContract]
@@ -70,11 +76,12 @@ flowchart TD
 3. Check the **Send with Standard Copy** or **Send with Secure Copy** heading. Tap **Choose files** and review the gallery. Tap any file to exclude or reselect it. Nothing uploads until you tap **Upload**. Keep the app open while sending.
 4. **Sent** marks completed files. **Cancel** stops the current batch and leaves completed files available. Tap a failed tile for details. After sending any remaining selection, tap **Retry failed** to resend failures. The gallery header shows when the upload link closes. You can add more files until then.
 
-In Standard Copy, uploading a name that is already on the server replaces that file. Snap Copy numbers repeated names within your selection to keep both files. In Secure Copy, each file has its own encrypted name. On Android 10 and newer, Snap Copy also sends encrypted image previews when the document provider supplies them.
+Choose more files at any time between batches. Picking the same document again keeps its selection and **Sent** or **Failed** badge. In Standard Copy, Snap Copy numbers different documents that share a name in your queue. Uploading a name already on the server replaces that file. In Secure Copy, each file has its own encrypted name. On Android 10 and newer, Snap Copy also sends encrypted image previews when the document provider supplies them.
 
 <p align="center">
   <a href="docs/screenshots/set-transfer-key.png"><img src="docs/screenshots/set-transfer-key.png" width="32%" alt="Enter a Secure Copy key or generate a passphrase and confirm it"></a>
-  <a href="docs/screenshots/review-uploads.jpg"><img src="docs/screenshots/review-uploads.jpg" width="32%" alt="Review three selected photos before tapping Upload"></a>
+  <a href="docs/screenshots/review-uploads.jpg"><img src="docs/screenshots/review-uploads.jpg" width="32%" alt="Standard Copy with four of six photos selected for upload"></a>
+  <a href="docs/screenshots/review-secure-uploads.jpg"><img src="docs/screenshots/review-secure-uploads.jpg" width="32%" alt="Secure Copy showing Lock, Choose files, Scan, Upload and the upload deadline"></a>
 </p>
 
 With the default **Clear gallery on opening** setting, switching apps cancels outgoing uploads. Opening the system picker keeps the session open. **Resume last gallery** can keep an active link in memory, but Android cannot restore it after restarting the app process.
@@ -92,7 +99,7 @@ Changing the theme, rotating the phone or returning from the scanner, folder pic
 <p align="center">
   <a href="docs/screenshots/transfer-key.png"><img src="docs/screenshots/transfer-key.png" width="32%" alt="Secure Share prompt with an empty transfer key field"></a>
   <a href="docs/screenshots/after-download.jpg"><img src="docs/screenshots/after-download.jpg" width="32%" alt="Gallery showing three photos saved, three ignored and no failures"></a>
-  <a href="docs/screenshots/deduplicate.png"><img src="docs/screenshots/deduplicate.png" width="32%" alt="Deduplicate files dialog with Continue disabled until you choose Keep newest or Keep oldest"></a>
+  <a href="docs/screenshots/retry-failed.jpg"><img src="docs/screenshots/retry-failed.jpg" width="32%" alt="Download results with one failed photo and Retry failed in the bottom bar"></a>
 </p>
 
 The bottom bar expands to show **Download** on the right when a transfer contains files. It shrinks back to **Dedup** and **Scan** when you return home. The scrollbar uses your theme’s accent color and fades when you stop scrolling. Closing the scanner leaves your current transfer unchanged.
@@ -126,19 +133,25 @@ Tap **Dedup** to find identical files in the save folder, even if their names di
 
 Choose **Keep newest** or **Keep oldest**. Snap Copy uses the last modified date, then the filename and file identifier to break ties. Tap **Continue** to scan. Review the count and total size before tapping **Delete**. The dialog then shows deletion progress and how many files were deleted or skipped. If the scan finds no duplicates, it goes straight to the result. Cancelling stops further deletions. Snap Copy can’t restore files it has already deleted.
 
-Each scan checks files saved by any app directly in the selected folder. Snap Copy skips subfolders, incomplete files and files that lack size, modification or deletion information. It rechecks each pair before deletion.
+<p align="center">
+  <a href="docs/screenshots/deduplicate.png"><img src="docs/screenshots/deduplicate.png" width="32%" alt="Deduplicate files with Keep newest and Keep oldest available before continuing"></a>
+</p>
+
+Each scan checks files saved by any app directly in the selected folder. Snap Copy skips subfolders, incomplete files and files with missing or conflicting information. It compares the contents and rechecks both files before deleting a copy.
 
 - **Downloads on Android 11 and newer** — Choose **Downloads** in Snap Copy. Android disables **Use this folder** for the top-level `Download/` directory in its [folder picker](https://developer.android.com/training/data-storage/shared/documents-files#access-restrictions). Tap **Dedup → Open settings**, allow **All files access** and return to Snap Copy. Declining stops the scan.
 - **Downloads on Android 10** — Allow access to `Download/` in the folder picker when prompted.
 - **A folder selected with Browse folders** — Snap Copy uses the existing folder permission.
 
-The bundled QR scanner works offline and accepts only Snap Copy transfer links. Loading a transfer and downloading files require a connection. If loading fails, reconnect and tap **Retry** or scan the same code again.
-
 ### Refreshing and downloading files
+
+The bundled QR scanner works offline and accepts only Snap Copy transfer links. Loading a transfer and downloading files require a connection. If loading fails, reconnect and tap **Retry** or scan the same code again.
 
 Pull down on the header to refresh the transfer and retry missing previews without losing your place. At the top of the gallery, you can also pull down on the file grid. An Android toast shows **Files refreshed** or an error. If the refresh fails, tap **Retry** in the gallery.
 
-With **Resume last gallery** enabled, Standard Share also refreshes when you return to the app. A refresh keeps selections and download results for unchanged files. Within an unlocked Secure Share gallery, pulling down reuses loaded previews for unchanged files and retries failed previews. A file with a new size or expiry time starts selected again. Downloads skip files that expire before their turn.
+With **Resume last gallery** enabled, Standard Share also refreshes when you return to the app. A refresh keeps selections and results for the same file UUID, even if the size or expiry changes. A replacement gets a new UUID and starts selected, with its own preview and no previous **Saved** or **Failed** badge. Your saved copy stays on the phone.
+
+In an unlocked Secure Share gallery, refreshing reuses previews for unchanged files and retries missing previews. Snap Copy skips expired files and checks expiry again when the server responds.
 
 The header shows the first image with a working preview in the transfer’s original order, even when the first file is a document. If the transfer is empty or all previews are unavailable, the header shows the bundled Snap Copy artwork. Wide photos fill a row and narrower photos share the available width. Every tile displays its filename. A file can still be saved if its preview is unavailable.
 
@@ -174,21 +187,22 @@ To install the debug APK or run the device tests, connect an unlocked test devic
 
 The debug APK is at `app/build/outputs/apk/debug/app-debug.apk`. Both lint reports are under `app/build/reports/`. To run the IDE inspections, use **Code → Inspect Code** in the synced Android Studio project.
 
-- JVM tests cover transfer links, key entry, selection, refreshes, progress, cancellation and retries. MockWebServer exercises multipart uploads, secure manifests, streamed downloads and handling a closed upload link. Robolectric checks Android 8 behavior and providers that return extra, reordered or missing document metadata.
+- JVM tests cover transfer links, key entry, selection, refreshes, progress, cancellation and retries. MockWebServer exercises multipart uploads, secure manifests, streamed downloads and handling a closed upload link. Robolectric checks Android 8 behavior and providers that return extra, reordered or missing document metadata. The storage tests cover repeated rows and conflicting information before and after confirmation.
 - Reverse Copy device tests check the upload heading, selection and deadline across themes, key validation and passphrase generation. They also decrypt uploaded filenames, previews and files using the download client.
 - Device tests cover QR scanning, app links, gallery layout, Options, privacy preferences, rotation, screen dimming, launcher icons, storage and duplicate confirmation. Secure Share tests use local samples and check theme changes, manual locking, returning from the folder picker, clearing typed keys and cancelling preview requests.
-- [Test the signed APK](docs/github-releases.md#verify-the-release-apk) to check scanning, secure downloads and duplicate cleanup after release optimization. Use the six [sample photos](app/src/debug/res/drawable-nodpi/) to compare downloaded files with the originals.
+- [Test the signed APK](docs/github-releases.md#verify-the-release-apk) to check scanning, both transfer directions, same-name replacements and duplicate cleanup after release optimization. Use the six [sample photos](app/src/debug/res/drawable-nodpi/) to compare downloaded files with the originals.
 
-The [debug previews](app/src/debug/java/cc/snapcopy/app/ui/TransferGalleryPreview.kt) use bundled sample photos, an empty key field and the default settings. To regenerate the screenshots without accessing a real transfer, run the Android CLI from the repository root in PowerShell.
+### Refresh the screenshots
+
+The [debug previews](app/src/debug/java/cc/snapcopy/app/ui/TransferGalleryPreview.kt) use bundled sample photos, empty key fields and the default theme. They require no live transfer. On Windows, install Android CLI with preview rendering support. In a PowerShell session that allows local scripts, run the [screenshot script](scripts/update-screenshots.ps1) from the project root.
 
 ```powershell
-$previews = 'Home', 'SelectFiles', 'TransferGallery', 'TransferKey', 'DownloadComplete', 'Deduplicate',
-  'Theme', 'SaveLocation', 'Privacy', 'ReviewUploads', 'SetTransferKey'
-$targets = $previews | ForEach-Object { "--fqn=cc.snapcopy.app.ui.TransferGalleryPreviewKt.${_}Preview" }
-android preview render :app @targets --output=build/readme-screenshots
+.\scripts\update-screenshots.ps1
 ```
 
-Export **Select files**, **Download complete** and **Review uploads** as JPEGs and keep the [README](docs/screenshots/) and [Google Play](store/phone-screenshots/) copies identical. Keep the other previews as PNGs.
+Use `-AndroidCli` to supply a different executable path. The script renders into `build/screenshots/`, checks all 13 images at 1134 × 2016, exports photo galleries as JPEGs and keeps the other screens as PNGs. It copies four matching JPEGs to the [Google Play listing](store/phone-screenshots/). Review the [full set](docs/screenshots/) for clipping, correct selection counts and legible controls.
+
+### Inspect dependencies and app links
 
 For dependency reviews, run `.\gradlew.bat :app:dependencies --configuration releaseRuntimeClasspath` to see what ships in the app. Use `debugUnitTestRuntimeClasspath` and `debugAndroidTestRuntimeClasspath` for the test suites. Run `.\gradlew.bat :buildEnvironment` to see the build plugins and the patched libraries pinned in the root build script.
 
@@ -199,9 +213,11 @@ adb shell am start -W -a android.intent.action.VIEW -d "https://snapcopy.cc/down
 adb shell am start -W -a android.intent.action.VIEW -d "https://snapcopy.cc/secure/download/TRANSFER_UUID" -n cc.snapcopy.app/.MainActivity
 ```
 
-The [file UUID handoff](handoffs/file-uuids.md) describes the planned API migration for sending and receiving. The following section covers the current v2 client.
+### File UUIDs in API v2
 
-Uploads and downloads use [API v2](https://github.com/ricardosaracino/snap-copy-api/blob/main/openapi.yaml). For downloads, `TransferApi` handles requests, listing, cancellation and writing to the chosen destination. The link selects the client. Both download clients use the `slug` from the file list as the gallery key and pass it unchanged to the download endpoint. Secure Share decrypts the slug locally to display the filename. A failed secure request never falls back to Standard Share.
+Android 2.1.1 requires the [file UUID contract](handoffs/file-uuids.md) on `/api/v2`. Before rollout, verify the server returns a canonical lowercase UUID v4 in `uuid` for every listed and uploaded file. Missing, invalid or repeated IDs invalidate the listing. Missing or invalid IDs fail the upload acknowledgement. Older deployments that return only name-based identifiers are incompatible.
+
+The scanned link identifies the transfer. For an individual file Android requests `GET /download/:transferUuid/:fileUuid` or `GET /thumbnail/:transferUuid/:fileUuid` relative to the API base below. Standard Share also supports `GET /thumbnail/large/:transferUuid/:fileUuid`. A stale request cannot select another file by name. Secure Share uses the encrypted `filename` for local name decryption and authentication of previews and originals. A failed secure request never falls back to Standard Share.
 
 | Link path | Client | API base |
 | --- | --- | --- |
@@ -210,7 +226,7 @@ Uploads and downloads use [API v2](https://github.com/ricardosaracino/snap-copy-
 | `/send/{uuid}#writeToken` | `ReverseApi` | `https://snapcopy.cc/api/v2/` |
 | `/secure/send/{uuid}#writeToken` | `ReverseApi` | `https://snapcopy.cc/api/v2/` |
 
-Test private links with the scanner. Keep real tokens out of shell history. The client uses the fragment as a bearer token for status and writes. The API 2.1.0 upload deadline is fixed when the computer creates the transfer.
+Test private links with the scanner. Keep real tokens out of shell history. The client uses the fragment as a bearer token for status and writes. The service sets the upload deadline when the computer creates the transfer.
 
 Standard Share uses attachment names and same-origin gallery preview URLs. Secure Share fetches the v2 manifest after key entry and uses libsodium to unlock it locally. It authenticates filenames and streams files in 1 MiB records. Encrypted previews load on demand. The cover and its tile share one request and bypass Coil’s memory and disk caches. Both clients preserve existing files at the destination.
 

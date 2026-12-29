@@ -8,7 +8,9 @@ import cc.snapcopy.app.data.TransferRequests
 import cc.snapcopy.app.data.TransferUnavailable
 import cc.snapcopy.app.data.chunkSize
 import cc.snapcopy.app.data.encodeTransferKey
+import cc.snapcopy.app.data.encryptedFilename
 import cc.snapcopy.app.data.encryptedSize
+import cc.snapcopy.app.data.fileUuid
 import cc.snapcopy.app.data.matchingTransferKeys
 import cc.snapcopy.app.data.originalSize
 import cc.snapcopy.app.data.transferLink
@@ -96,6 +98,19 @@ class SecureTransferTest {
             JSONObject(manifest).apply { getJSONObject("kdf").put("extra", 1) },
         )) {
             assertThrows(InvalidSecureData::class.java) { SecureManifest(invalid) }
+        }
+    }
+
+    @Test
+    fun secureFileIdentityAndEncryptedNameAreIndependent() {
+        val uuid = "90000000-0000-4fab-b123-000000000002"
+        val encrypted = "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLIyUgTT5AzfxUo55ridBc7A3POpsEoIBPjx1QWZ6KW38"
+        val entry = JSONObject().put("uuid", uuid).put("filename", encrypted)
+        assertEquals(uuid, fileUuid(entry.opt("uuid")))
+        assertEquals(encrypted, entry.encryptedFilename())
+        for (invalid in listOf(null, JSONObject.NULL, 1)) {
+            entry.put("filename", invalid)
+            assertThrows(InvalidSecureData::class.java) { entry.encryptedFilename() }
         }
     }
 

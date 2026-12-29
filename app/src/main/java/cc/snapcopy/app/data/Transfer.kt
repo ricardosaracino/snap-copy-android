@@ -4,13 +4,25 @@ import java.net.URI
 import java.time.Instant
 
 data class TransferFile(
-  val slug: String,
+  val uuid: String?,
   val filename: String,
   val size: Long?,
   val thumbnailUrl: String?,
   val expiresAt: Instant? = null,
+  private val localKey: String? = null,
+  internal val encryptedName: String? = null,
   val securePreview: (suspend (TransferRequests) -> ByteArray)? = null,
-)
+) {
+
+  init {
+    require((uuid == null) != (localKey == null))
+  }
+
+  // An outgoing row keeps its local identity even after the server acknowledges the upload.
+  val key get() = uuid ?: requireNotNull(localKey)
+
+  override fun toString() = "TransferFile(size=$size, expiresAt=$expiresAt)"
+}
 
 internal fun TransferFile.isExpired(now: Instant): Boolean = expiresAt?.let { it <= now } == true
 
@@ -29,14 +41,14 @@ data class TransferLink(
   internal val mode get() = if (secure) "secure" else "standard"
 }
 
-private val receiveId =
+internal val canonicalUuidV4 =
   Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 private val secureId = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 private val grantPattern = Regex("[A-Za-z0-9_-]{43}")
 
 private fun uploadLink(id: String, secure: Boolean, token: String): TransferLink? {
   val normalized = id.lowercase()
-  if (!receiveId.matches(normalized) || !grantPattern.matches(token)) return null
+  if (!canonicalUuidV4.matches(normalized) || !grantPattern.matches(token)) return null
   return TransferLink(normalized, secure, WriteGrant(token))
 }
 

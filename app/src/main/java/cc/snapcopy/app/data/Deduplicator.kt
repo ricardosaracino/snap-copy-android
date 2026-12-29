@@ -54,26 +54,49 @@ class Deduplicator internal constructor(
   private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
 
+  // Providers may repeat rows. Conflicting metadata makes that URI unsafe for this pass.
+  private suspend fun snapshots(destination: Destination): Map<String, SavedFile?> {
+    val files = mutableMapOf<String, SavedFile?>()
+    for (file in storage.list(destination)) {
+      currentCoroutineContext().ensureActive()
+      if (file.uri !in files) {
+        files[file.uri] = file
+      } else if (files[file.uri] != file) {
+        files[file.uri] = null
+      }
+    }
+    return files
+  }
+
+  // Most sizes and fingerprints occur just once. Allocate lists only for actual matches.
+  private class Matches<K> {
+
+    private val first = HashMap<K, SavedFile>()
+    val groups = mutableMapOf<K, MutableList<SavedFile>>()
+
+    fun add(key: K, file: SavedFile) {
+      val previous = first.putIfAbsent(key, file) ?: return
+      groups.getOrPut(key) { mutableListOf(previous) }.add(file)
+    }
+  }
+
   suspend fun scan(
     destination: Destination,
     order: DeleteOrder,
     progress: (checked: Int, total: Int) -> Unit,
   ): DuplicatePlan = withContext(io) {
-    val seen = hashSetOf<String>()
-    val bySize = mutableMapOf<Long, MutableList<SavedFile>>()
+    val sizes = Matches<Long>()
     var skipped = 0
-    for (file in storage.list(destination)) {
+    for (file in snapshots(destination).values) {
       ensureActive()
-      if (!seen.add(file.uri)) continue
-      if (!file.canDelete || file.size < 0 || file.modified <= 0) {
+      if (file == null || !file.canDelete || file.size < 0 || file.modified <= 0) {
         skipped++
       } else {
-        bySize.getOrPut(file.size) { ArrayList(1) }.add(file)
+        sizes.add(file.size, file)
       }
     }
 
-    bySize.values.removeAll { it.size == 1 }
-    val total = bySize.values.sumOf { it.size }
+    val total = sizes.groups.values.sumOf { it.size }
     val duplicates = mutableListOf<Duplicate>()
     var checked = 0
     progress(checked, total)
@@ -84,8 +107,8 @@ class Deduplicator internal constructor(
     val comparator = if (order == DeleteOrder.OLDEST_FIRST) byAge else byAge.reversed()
     val hasher = FileHasher()
 
-    for (sameSize in bySize.values) {
-      val groups = mutableMapOf<String, MutableList<SavedFile>>()
+    for (sameSize in sizes.groups.values) {
+      val fingerprints = Matches<String>()
 
       for (file in sameSize) {
         ensureActive()
@@ -94,14 +117,12 @@ class Deduplicator internal constructor(
         if (hash == null) {
           skipped++
         } else {
-          groups.getOrPut(hash) { ArrayList(1) }.add(file)
+          fingerprints.add(hash, file)
         }
         progress(++checked, total)
       }
 
-      for ((hash, copies) in groups) {
-        if (copies.size < 2) continue
-
+      for ((hash, copies) in fingerprints.groups) {
         copies.sortWith(comparator)
         val keep = copies.last()
 
@@ -118,7 +139,8 @@ class Deduplicator internal constructor(
     progress: (checked: Int, deleted: Int) -> Unit,
   ): Int = withContext(io) {
     // Only consider the confirmed pairs that still belong to this folder.
-    val current = storage.list(plan.destination).associateBy(SavedFile::uri)
+    if (plan.count == 0) return@withContext 0
+    val current = snapshots(plan.destination)
     val hasher = FileHasher(compare = true)
     var deleted = 0
 

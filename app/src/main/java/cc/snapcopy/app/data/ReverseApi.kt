@@ -35,7 +35,10 @@ private val reverseHttp = transferHttp.newBuilder()
   .retryOnConnectionFailure(false)
   .build()
 
-internal class ReverseApi(private val base: HttpUrl = apiBase) {
+internal class ReverseApi(
+  private val base: HttpUrl = apiBase,
+  private val calls: Call.Factory = reverseHttp,
+) {
 
   private fun request(route: String, link: TransferLink): Request.Builder {
     val url = base.newBuilder().addPathSegments(route).addPathSegment(link.id)
@@ -48,7 +51,7 @@ internal class ReverseApi(private val base: HttpUrl = apiBase) {
     vararg accepted: Int,
     read: (Response) -> T,
   ): T = suspendCancellableCoroutine { continuation ->
-    val call = reverseHttp.newCall(build())
+    val call = calls.newCall(build())
     if (call.request().body !is MultipartBody) call.timeout().timeout(15, TimeUnit.SECONDS)
     continuation.invokeOnCancellation { call.cancel() }
     call.enqueue(object : Callback {
@@ -104,8 +107,8 @@ internal class ReverseApi(private val base: HttpUrl = apiBase) {
     val multipart = withContext(Dispatchers.IO) { file.multipart(keys, progress) }
     request(route, link).post(multipart).execute(200) {
       val json = it.json()
-      val slug = json.opt("slug") as? String
-      if (slug.isNullOrBlank() || (link.secure && slug != file.encryptedName)) {
+      fileUuid(json.opt("uuid"))
+      if (link.secure && json.encryptedFilename() != requireNotNull(file.encryptedName)) {
         throw InvalidTransferException()
       }
     }

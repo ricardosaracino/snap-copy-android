@@ -4,6 +4,10 @@ import cc.snapcopy.app.data.CleanupAccess
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.DuplicatePlan
 import cc.snapcopy.app.data.TransferFile
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import java.time.Instant
 
 sealed interface SaveResult {
@@ -27,6 +31,22 @@ data class BatchProgress(
     SaveResult.Saved, SaveResult.Sent -> copy(saved = saved + 1)
     is SaveResult.Failed -> copy(failed = failed + 1, fraction = null)
   }
+}
+
+internal suspend fun MutableStateFlow<GalleryState>.startBatch(
+  files: List<TransferFile>,
+): BatchProgressTracker {
+  val owner = currentCoroutineContext().job
+  val tracker = BatchProgressTracker(files) { fraction ->
+    update { state ->
+      val progress = state.progress ?: return@update state
+      if (!owner.isActive || progress.cancelling) return@update state
+      state.copy(progress = progress.copy(fraction = fraction))
+    }
+  }
+
+  update { it.copy(preparing = false, progress = tracker.start(it.ignoredCount)) }
+  return tracker
 }
 
 /** Tracks byte counts for one sequential batch. Each file reports its own running total. */
@@ -146,33 +166,33 @@ data class GalleryState(
     get() = files.size - selected.size - results.size
 
   internal fun batchTargets(retryFailed: Boolean): List<TransferFile> =
-    files.filter { (slug) ->
-      if (retryFailed) results[slug] is SaveResult.Failed else slug in selected
+    files.filter { file ->
+      if (retryFailed) results[file.key] is SaveResult.Failed else file.key in selected
     }
 
   internal fun isPending(file: TransferFile): Boolean =
-    file.slug in selected || results[file.slug] is SaveResult.Failed
+    file.key in selected || results[file.key] is SaveResult.Failed
 
   internal fun withFiles(updated: List<TransferFile>): GalleryState {
     // A successful refresh still advances listRevision so failed previews can retry.
     if (files == updated) return this
 
     if (files.isEmpty()) {
-      return copy(files = updated, selected = updated.mapTo(mutableSetOf(), TransferFile::slug))
+      return copy(files = updated, selected = updated.mapTo(mutableSetOf(), TransferFile::key))
     }
 
-    val previous = files.associateBy(TransferFile::slug)
+    // A metadata-only refresh leaves both sets of file keys intact.
+    if (files.size == updated.size && files.indices.all { files[it].key == updated[it].key }) {
+      return copy(files = updated)
+    }
+
+    val previous = files.mapTo(mutableSetOf(), TransferFile::key)
     val selection = mutableSetOf<String>()
     val retained = mutableMapOf<String, SaveResult>()
 
     for (file in updated) {
-      val key = file.slug
-      val old = previous[key]
-
-      // Uploading a replacement reuses the slug and preview URL.
-      val unchanged = old != null && old.size == file.size && old.expiresAt == file.expiresAt
-
-      if (!unchanged || key in selected) {
+      val key = file.key
+      if (key !in previous || key in selected) {
         selection += key
       } else {
         results[key]?.let { retained[key] = it }

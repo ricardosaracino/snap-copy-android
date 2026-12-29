@@ -255,19 +255,19 @@ internal class SecureKeys private constructor(
   @Synchronized
   fun startUpload(
     state: SecretStream.State,
-    slug: String,
+    encryptedName: String,
     preview: Boolean,
   ): Pair<ByteArray, ByteArray> {
     verified(!closed)
     val header = ByteArray(SecretStream.HEADERBYTES)
     verified(sodium.crypto_secretstream_xchacha20poly1305_init_push(state, header, streamKey) == 0)
-    return header to streamContext(slug, preview)
+    return header to streamContext(encryptedName, preview)
   }
 
   @Synchronized
-  fun filename(slug: String): String {
-    verified(!closed && slug.length in 55..255)
-    val bytes = decode(slug)
+  fun filename(encryptedName: String): String {
+    verified(!closed && encryptedName.length in 55..255)
+    val bytes = decode(encryptedName)
     val nonce = bytes.copyOfRange(0, 24)
     val plaintext = decrypt(bytes.copyOfRange(24, bytes.size), nameContext, nonce, nameKey)
     try {
@@ -281,18 +281,18 @@ internal class SecureKeys private constructor(
 
   fun stream(
     source: InputStream,
-    slug: String,
+    encryptedName: String,
     size: Long,
     preview: Boolean,
     requests: TransferRequests,
   ): InputStream {
-    val context = streamContext(slug, preview)
+    val context = streamContext(encryptedName, preview)
     return SecureInputStream(source, size, context, requests, ::initialize)
   }
 
-  private fun streamContext(slug: String, preview: Boolean): ByteArray {
+  private fun streamContext(encryptedName: String, preview: Boolean): ByteArray {
     val purpose = if (preview) "preview" else "file"
-    return "snap-copy/v2/$id/$purpose/$slug".encodeToByteArray()
+    return "snap-copy/v2/$id/$purpose/$encryptedName".encodeToByteArray()
   }
 
   @Synchronized

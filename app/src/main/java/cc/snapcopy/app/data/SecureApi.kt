@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.Response
 import org.json.JSONException
@@ -13,6 +14,9 @@ import java.io.DataInputStream
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
+internal fun JSONObject.encryptedFilename(): String =
+  opt("filename") as? String ?: throw InvalidSecureData()
+
 interface SecureTransfers : Transfers, Closeable {
 
   val deadline: Instant
@@ -20,14 +24,19 @@ interface SecureTransfers : Transfers, Closeable {
   suspend fun unlock(secret: ByteArray, requests: TransferRequests)
 }
 
-/** One instance per unlock attempt. Only the v2 manifest and opaque file slugs cross the wire. */
+/** Each unlock owns its keys and the set of previews allowed by the latest complete listing. */
 class SecureApi(
   private val transferId: String,
   writer: OriginalWriter,
   base: HttpUrl = apiBase,
-) : TransferApi(writer, base.newBuilder().addPathSegment("secure").build()), SecureTransfers {
+  calls: Call.Factory = transferHttp,
+) : TransferApi(writer, base.newBuilder().addPathSegment("secure").build(), calls),
+  SecureTransfers {
 
   private val previews = Semaphore(3)
+
+  @Volatile
+  private var visiblePreviews = emptySet<Preview>()
 
   @Volatile
   private var keys: SecureKeys? = null
@@ -104,64 +113,72 @@ class SecureApi(
 
   override fun entry(
     id: String,
-    slug: String,
+    uuid: String,
     file: JSONObject,
     expiresAt: Instant?,
   ): TransferFile {
     val stored = file.opt("size")
     verified(stored is Int || stored is Long)
-    verified(file.opt("filename") == slug)
+    val encryptedName = file.encryptedFilename()
 
     val expiry = expiresAt?.plusSeconds(clockOffset) ?: Instant.EPOCH
     val hasPreview = !(file.opt("thumbnailUrl") as? String).isNullOrBlank()
 
     return TransferFile(
-      slug = slug,
-      filename = session(id).filename(slug),
+      uuid = uuid,
+      filename = session(id).filename(encryptedName),
+      encryptedName = encryptedName,
       size = originalSize((stored as Number).toLong()),
       thumbnailUrl = null,
       expiresAt = expiry,
-      securePreview = if (hasPreview) Preview(this, slug, expiry) else null,
+      securePreview = if (hasPreview) Preview(this, uuid, encryptedName, expiry) else null,
     )
   }
 
-  // Keep preview identity across list refreshes, but never across unlock sessions.
+  override fun listed(files: List<TransferFile>) {
+    visiblePreviews = files.mapNotNullTo(mutableSetOf()) { it.securePreview as? Preview }
+  }
+
   private data class Preview(
     val api: SecureApi,
-    val slug: String,
+    val uuid: String,
+    val encryptedName: String,
     val expiresAt: Instant,
   ) : suspend (TransferRequests) -> ByteArray {
 
-    override suspend fun invoke(requests: TransferRequests) = api.preview(slug, expiresAt, requests)
+    override suspend fun invoke(requests: TransferRequests) = api.preview(this, requests)
   }
 
-  private suspend fun preview(
-    slug: String,
-    expiresAt: Instant,
-    requests: TransferRequests,
-  ): ByteArray = previews.withPermit {
-    withContext(Dispatchers.IO) {
-      val session = session(transferId)
-      verified(expiresAt > Instant.now())
+  private fun checkPreview(preview: Preview) {
+    verified(preview in visiblePreviews && preview.expiresAt > Instant.now())
+  }
 
-      get(requests, "thumbnail", transferId, slug) { response ->
-        // Previews fit one record. Bound the body even if it has no Content-Length.
-        val source = response.body.source()
-        verified(!source.request(encryptedSize(chunkSize.toLong()) + 1))
-        val size = originalSize(source.buffer.size)
-        val stream = session.stream(source.inputStream(), slug, size, preview = true, requests)
-        DataInputStream(stream).use { input ->
-          // The record is bounded above. Read directly into the final preview buffer.
-          val bytes = ByteArray(size.toInt())
-          input.readFully(bytes)
-          verified(input.read() == -1) // Authenticate the final record even for empty previews.
-          requests.checkActive()
-          verified(keys === session && expiresAt > Instant.now())
-          bytes
+  private suspend fun preview(preview: Preview, requests: TransferRequests): ByteArray =
+    previews.withPermit {
+      withContext(Dispatchers.IO) {
+        val session = session(transferId)
+        checkPreview(preview)
+
+        get(requests, "thumbnail", transferId, preview.uuid) { response ->
+          // Previews fit one record. Bound the body even if it has no Content-Length.
+          val source = response.body.source()
+          verified(!source.request(encryptedSize(chunkSize.toLong()) + 1))
+          val size = originalSize(source.buffer.size)
+          val stream =
+            session.stream(source.inputStream(), preview.encryptedName, size, true, requests)
+          DataInputStream(stream).use { input ->
+            // The record is bounded above. Read directly into the final preview buffer.
+            val bytes = ByteArray(size.toInt())
+            input.readFully(bytes)
+            verified(input.read() == -1) // Authenticate the final record even for empty previews.
+            requests.checkActive()
+            verified(keys === session)
+            checkPreview(preview)
+            bytes
+          }
         }
       }
     }
-  }
 
   override fun original(
     id: String,
@@ -173,16 +190,16 @@ class SecureApi(
     val size = file.size ?: throw InvalidSecureData()
     val length = response.body.contentLength()
     verified(length == -1L || length == encryptedSize(size))
-    verified(!file.isExpired(Instant.now()))
 
     // A server-supplied attachment name is never trusted for Secure Share.
-    val name = session.filename(file.slug)
-    val input =
-      session.stream(response.body.byteStream(), file.slug, size, preview = false, requests)
+    val encryptedName = file.encryptedName ?: throw InvalidSecureData()
+    val name = session.filename(encryptedName)
+    val input = session.stream(response.body.byteStream(), encryptedName, size, false, requests)
     return Original(name, size, input)
   }
 
   override fun close() {
+    visiblePreviews = emptySet()
     keys?.close()
     keys = null
   }

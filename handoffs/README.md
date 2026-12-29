@@ -2,15 +2,22 @@
 
 [Shared proposal](https://github.com/ricardosaracino/snap-copy-proposal) · [Roadmap](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/ROADMAP.md) · [All projects](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/handoffs/README.md) · [Acceptance tests](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/TESTING.md)
 
-The original proposals were based on [main at 121d93c](https://github.com/ricardosaracino/snap-copy-android/tree/121d93c94bb751a8efb1e6c6f2e138be5440e83d). These briefs describe proposed work.
+## Implemented on Android
 
-Android 2.1 supports both [Reverse Copy uploads](../README.md#reverse-copy) and [receiving files](../README.md#receiving-files). The file UUID handoff covers both flows. Kotlin file paths below are relative to `app/src/main/java/cc/snapcopy/app/`.
+| Handoff | Android behavior | Test |
+| --- | --- | --- |
+| [Reverse Copy](reverse-copy.md) | Scan a private upload link, review files and send them with Standard or Secure Copy. | RC |
+| [File UUIDs](file-uuids.md) | Android 2.1.1 uses server file UUIDs for gallery rows, previews and downloads and validates them in upload responses. | DB |
 
-| Handoff                                       | Outcome                                                                                      | Test |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------- | ---- |
-| [File UUIDs](file-uuids.md)                   | Validate upload UUIDs and use file UUIDs for gallery rows, previews and downloads.           | DB   |
-| [Shared WebSockets](websockets.md)            | Keep one foreground connection for active Android subscriptions.                             | WS   |
-| [Reverse Copy](reverse-copy.md)               | Use Scan for both incoming download QR codes and outgoing phone transfers.                   | RC   |
+See the [user guide](../README.md#reverse-copy) and [release checks](../docs/github-releases.md#verify-the-release-apk) for both transfer directions.
+
+## Proposed work
+
+The original proposals were based on [main at 121d93c](https://github.com/ricardosaracino/snap-copy-android/tree/121d93c94bb751a8efb1e6c6f2e138be5440e83d). Kotlin paths in the briefs are relative to `app/src/main/java/cc/snapcopy/app/`.
+
+| Handoff                                       | Outcome                                                                                     | Test |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------- | ---- |
+| [Shared WebSockets](websockets.md)             | Keep one foreground connection for active Android subscriptions.                            | WS   |
 | [Live gallery](live-gallery.md)               | Refresh the gallery without changing the selection or losing download results.               | LG   |
 | [Snap Paste](snap-paste.md)                   | Let a user deliberately paste text or an image for transfer and copy eligible incoming text. | SP   |
 | [Strip metadata](strip-metadata.md)           | Create a cleaned photo in private working storage before sending it.                         | SM   |
@@ -23,6 +30,4 @@ Android 2.1 supports both [Reverse Copy uploads](../README.md#reverse-copy) and 
 
 ## Verification
 
-Run unit tests and lint with the Gradle wrapper. Use connected tests for changes to intents, permissions, storage, lifecycle or Compose. Check rotation and privacy settings.
-
-Follow the [project instructions](../AGENTS.md). Update privacy text and release notes when behaviour changes. Keep planned work out of store announcements.
+Run the [Android checks](../README.md#build-and-test) and follow the [project instructions](../AGENTS.md). Check rotation and privacy settings on a test device. Update the privacy text and release notes for changes in behavior. Keep proposals out of store announcements.

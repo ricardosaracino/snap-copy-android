@@ -83,18 +83,18 @@ internal fun PrivacyDialog(
     current = clearGallery,
     onContinue = onSelect,
     onCancel = onDismiss,
-  ) { choice, select ->
+  ) {
     DialogOption(
+      value = true,
       label = "Clear gallery on opening",
-      active = choice == true,
       description = "Start on the home screen when you return. Saved files stay on your device.",
       icon = R.drawable.ic_lock,
-    ) { select(true) }
+    )
     DialogOption(
+      value = false,
       label = "Resume last gallery",
-      active = choice == false,
       description = "Return to your last transfer. Secure transfers still require a key.",
       icon = R.drawable.ic_retry,
-    ) { select(false) }
+    )
   }
 }

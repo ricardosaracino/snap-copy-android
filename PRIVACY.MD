@@ -1,6 +1,6 @@
 # Snap Copy for Android Privacy Policy
 
-Last updated December 28, 2026
+Last updated December 30, 2026
 
 Snap Copy for Android, developed by Ricardo Saracino, lets you send and receive files with [Snap Copy](https://snapcopy.cc/) without an account.
 
@@ -10,7 +10,7 @@ The app uses HTTPS to fetch the file list and load previews as you browse. When 
 
 ### Reverse Copy
 
-The app checks private upload links with the service. When you choose files, Android grants access to the documents you picked. Snap Copy reads their names, sizes and available previews for review. It sends selected files only when you tap **Upload** or retry a failed upload. A cloud provider may download documents to your device when you preview or send them.
+The app checks private upload links with the service. When you choose files, Android grants access to the documents you picked. Snap Copy reads their names, sizes and available previews for review. It keeps the document identifiers in memory so it can skip files already in the upload queue. It sends selected files only when you tap **Upload** or retry a failed upload. A cloud provider may download documents to your device when you preview or send them.
 
 Standard Copy sends filenames and original contents. Secure Copy encrypts filenames, files and any previews on your device. It sends the encrypted transfer key and the information needed to unlock it with your separate key. **Generate passphrase** picks six random words on your device. Snap Copy never sends the key you enter or generate to the service.
 
@@ -61,7 +61,7 @@ On Android 11 and newer, checking Downloads requires **All files access**. Andro
 
 On Android 10, Snap Copy asks for folder access to check Downloads. When you select a custom folder, Snap Copy uses the permission you already granted for that folder.
 
-When you tap **Continue**, Snap Copy compares files of the same size on your device. It keeps the comparison results in memory and does not send file contents or fingerprints to the service. You review the count and total size before tapping **Delete**. Snap Copy compares each pair byte for byte and rechecks file information before deleting a copy. It skips files that have changed or can no longer be read. Cancelling stops further deletions. Snap Copy cannot undo completed deletions.
+When you tap **Continue**, Snap Copy compares files of the same size on your device. It keeps the comparison results in memory and does not send file contents or fingerprints to the service. You review the count and total size before tapping **Delete**. Snap Copy compares each pair byte for byte and rechecks file information before deleting a copy. It skips files that have changed, can no longer be read or have conflicting details from the folder provider. Cancelling stops further deletions. Snap Copy cannot undo completed deletions.
 
 ## Service retention and contact
 

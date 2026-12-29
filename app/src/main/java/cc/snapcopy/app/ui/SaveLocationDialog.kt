@@ -54,14 +54,14 @@ internal fun SaveLocationDialog(
       }
     },
     onCancel = onDismiss,
-  ) { choice, select ->
-    FolderOption(active, choice == selected) { select(selected) }
+  ) {
+    FolderOption(selected, active)
 
     if (Build.VERSION.SDK_INT >= 29 && active != downloads) {
-      FolderOption(downloads, choice == FolderChoice.DOWNLOADS) { select(FolderChoice.DOWNLOADS) }
+      FolderOption(FolderChoice.DOWNLOADS, downloads)
     }
 
-    FolderOption(browse, choice == FolderChoice.BROWSE) { select(FolderChoice.BROWSE) }
+    FolderOption(FolderChoice.BROWSE, browse)
   }
 }
 
@@ -115,12 +115,6 @@ private fun localFolder(tree: Uri): FolderItem? {
 }
 
 @Composable
-private fun FolderOption(item: FolderItem, checked: Boolean, onClick: () -> Unit) {
-  DialogOption(
-    label = item.title,
-    active = checked,
-    description = item.description,
-    icon = item.icon,
-    onClick = onClick,
-  )
+private fun DialogChoices<FolderChoice>.FolderOption(value: FolderChoice, item: FolderItem) {
+  DialogOption(value, item.title, item.description, item.icon)
 }
