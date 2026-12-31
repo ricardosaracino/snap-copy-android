@@ -26,6 +26,7 @@
 
 ### Technical Changes
 
+- Align README navigation and privacy formatting. Add [agent instructions](AGENTS.md#start-here) for QR scanning, sending and gallery checks.
 - Check the computer’s private upload link and deadline through API v2. Stream selected documents to the existing transfer.
 - Add transfer, encryption, picker and UI regression tests. Cover repeated picks, delayed responses, conflicting file information and cancellation across batches.
 - Update the architecture diagram, privacy documentation, handoffs and signed APK checklist. Generate the README and Google Play screenshots together from Compose previews, including secure uploads and failed downloads.

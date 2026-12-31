@@ -1,11 +1,10 @@
 # Snap Copy for Android
 
-**[Open Snap Copy](https://snapcopy.cc/)** · [Screenshots](#screenshots) · [Architecture](#architecture) · [Reverse Copy](#reverse-copy) · [Receiving files](#receiving-files) ·
-[Development](#development) · [Build and test](#build-and-test) ·
-[GitHub APK](#github-release-apk) · [Play release and verified links](#play-release-and-verified-links) ·
-[Privacy Policy](#privacy-policy) · [License](#license)
-
 Snap Copy saves original files from [snapcopy.cc](https://snapcopy.cc/) to your phone. With [Reverse Copy](#reverse-copy), you can also send files from your phone to your computer. It runs on Android 8.0 or newer.
+
+**[Open Snap Copy](https://snapcopy.cc/)** · [Screenshots](#screenshots) · [Reverse Copy](#reverse-copy) · [Receiving files](#receiving-files) · [Architecture](#architecture) · [Development](#development) · [Build and test](#build-and-test) · [GitHub APK](#github-release-apk) · [Play release](#play-release-and-verified-links)
+
+[Privacy policy](PRIVACY.MD) · [MIT license](LICENSE) · [Agent guide](AGENTS.md) · [Changelog](CHANGES.md)
 
 ## Screenshots
 
@@ -120,10 +119,10 @@ Tap **⋮** in the top right of the home screen or gallery. Choose a setting and
 
 ### Save location and duplicate cleanup
 
-| Android version      | Default save location                     | Change the location                                                                                          |
-|----------------------|-------------------------------------------|--------------------------------------------------------------------------------------------------------------|
-| Android 10 and newer | `Download/`                               | Choose **Browse folders** for another directory. Choose **Downloads** to return to `Download/`.                |
-| Android 8 and 9      | Choose a directory on the first download. | Open **Save location**. To change folders later, select **Browse folders** and tap **Continue**.             |
+| Android version      | Default save location                     | Change the location                                                                              |
+| -------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Android 10 and newer | `Download/`                               | Choose **Browse folders** for another directory. Choose **Downloads** to return to `Download/`.  |
+| Android 8 and 9      | Choose a directory on the first download. | Open **Save location**. To change folders later, select **Browse folders** and tap **Continue**. |
 
 Saving new files in Downloads needs no storage permission. Snap Copy keeps any folder you selected through **Browse folders**. Files saved under the previous default stay in `Download/Snap Copy/`. To use that folder again, choose it through **Browse folders**.
 
@@ -219,12 +218,12 @@ Android 2.1.1 requires the [file UUID contract](handoffs/file-uuids.md) on `/api
 
 The scanned link identifies the transfer. For an individual file Android requests `GET /download/:transferUuid/:fileUuid` or `GET /thumbnail/:transferUuid/:fileUuid` relative to the API base below. Standard Share also supports `GET /thumbnail/large/:transferUuid/:fileUuid`. A stale request cannot select another file by name. Secure Share uses the encrypted `filename` for local name decryption and authentication of previews and originals. A failed secure request never falls back to Standard Share.
 
-| Link path | Client | API base |
-| --- | --- | --- |
-| `/download/{id}` | `StandardApi` | `https://snapcopy.cc/api/v2/` |
-| `/secure/download/{id}` | `SecureApi` | `https://snapcopy.cc/api/v2/secure/` |
-| `/send/{uuid}#writeToken` | `ReverseApi` | `https://snapcopy.cc/api/v2/` |
-| `/secure/send/{uuid}#writeToken` | `ReverseApi` | `https://snapcopy.cc/api/v2/` |
+| Link path                        | Client        | API base                             |
+| -------------------------------- | ------------- | ------------------------------------ |
+| `/download/{id}`                 | `StandardApi` | `https://snapcopy.cc/api/v2/`        |
+| `/secure/download/{id}`          | `SecureApi`   | `https://snapcopy.cc/api/v2/secure/` |
+| `/send/{uuid}#writeToken`        | `ReverseApi`  | `https://snapcopy.cc/api/v2/`        |
+| `/secure/send/{uuid}#writeToken` | `ReverseApi`  | `https://snapcopy.cc/api/v2/`        |
 
 Test private links with the scanner. Keep real tokens out of shell history. The client uses the fragment as a bearer token for status and writes. The service sets the upload deadline when the computer creates the transfer.
 
@@ -266,6 +265,8 @@ The [Android privacy policy](PRIVACY.MD) explains what the service receives, how
 
 ## License
 
-MIT © 2026 Ricardo Saracino. [License](LICENSE) · [Android artwork](docs/reusable/) · [Original web artwork](https://github.com/ricardosaracino/snap-copy/tree/main/src)
+[MIT License](LICENSE) · Copyright © 2026 Ricardo Saracino
+
+[Android artwork](docs/reusable/) · [Original web artwork](https://github.com/ricardosaracino/snap-copy-web/tree/main/src)
 
 The [English BIP39 word list](app/src/main/assets/bip39_english.txt) comes from `@scure/bip39` 2.5.0 under the [MIT license](app/src/main/assets/licenses/scure_bip39.txt).

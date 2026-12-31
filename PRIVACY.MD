@@ -1,6 +1,6 @@
 # Snap Copy for Android Privacy Policy
 
-Last updated December 30, 2026
+Last updated: 2026-12-30
 
 Snap Copy for Android, developed by Ricardo Saracino, lets you send and receive files with [Snap Copy](https://snapcopy.cc/) without an account.
 
@@ -36,7 +36,7 @@ To lock the gallery immediately, tap **Lock** at the left end of the bottom bar.
 
 Choose **Resume last gallery** to return to the current transfer when available. With this option, Snap Copy includes the transfer ID and sharing mode in Android’s saved screen state. Secure transfers still require a key. Snap Copy stores your privacy and theme preferences on your device.
 
-On Android 13 and newer, Snap Copy asks Android to hide the transfer screen in [Recent apps](https://developer.android.com/reference/android/app/Activity#setRecentsScreenshotEnabled(boolean)). You can still take screenshots of an open Standard Share gallery.
+On Android 13 and newer, Snap Copy asks Android to hide the transfer screen in [Recent apps](<https://developer.android.com/reference/android/app/Activity#setRecentsScreenshotEnabled(boolean)>). You can still take screenshots of an open Standard Share gallery.
 
 While the Secure Share key prompt or gallery is open, Snap Copy asks Android to [block screenshots](https://developer.android.com/reference/android/view/WindowManager.LayoutParams#FLAG_SECURE) and keep that window off non-secure displays. This protection does not apply to saved files you open in other apps.
 

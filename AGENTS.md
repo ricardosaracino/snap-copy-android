@@ -1,6 +1,18 @@
-# Snap Copy for Android
+# Agent instructions for Snap Copy Android
 
-Run the applicable checks below before handing back changes. Work from the repository root. Limit formatting to files you edited and preserve unrelated changes.
+## Start here
+
+[README](README.md) · [Privacy policy](PRIVACY.MD) · [License](LICENSE) · [Handoffs](handoffs/README.md) · [Changelog](CHANGES.md)
+
+Run `git status --short` and review the relevant diff before editing. Preserve unrelated changes.
+
+| Task         | Where to start                                                                                                                                                                                                                                                        |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Entry points | Start with [MainActivity](app/src/main/java/cc/snapcopy/app/MainActivity.kt) for links and lifecycle, [QrCameraActivity](app/src/main/java/cc/snapcopy/app/QrCameraActivity.kt) for scans and [Sender](app/src/main/java/cc/snapcopy/app/Sender.kt) for Reverse Copy. |
+| Downloads    | Trace [GalleryViewModel](app/src/main/java/cc/snapcopy/app/GalleryViewModel.kt) and [GalleryState](app/src/main/java/cc/snapcopy/app/GalleryState.kt). Exercise retry, duplicate cleanup and backgrounding with a locked gallery.                                     |
+| Verification | Use [build and test](README.md#build-and-test). Start with `./gradlew :app:testDebugUnitTest` on Unix or the Windows wrapper below. Report which checks used a device.                                                                                                |
+
+Run the applicable checks below before handing back changes. Work from the repository root. Limit formatting to files you edited.
 
 ## Project scope
 
@@ -22,7 +34,7 @@ Run the applicable checks below before handing back changes. Work from the repos
   in the final response what changed and that it needs manual review. If you cannot update it,
   report what still needs to change and why.
 
-## UI Consistency
+## UI consistency
 
 - Follow the existing design system and visual conventions.
 - Reference similar screens and components before implementing changes.
@@ -109,7 +121,13 @@ Use a separate emulator if the signed release is installed. Leave the user's ins
 
 Fix new issues, rerun affected checks, and review the diff. Keep lint rules and baselines intact. Report which checks passed, failed, or were skipped and why. If the SDK or a device is unavailable, complete the independent checks and identify what remains unverified.
 
-## Commit Messages
+## Documentation and handoff
+
+- Keep the README introduction and navigation above the detailed sections. Preserve section anchors, examples and third-party notices. Keep the case-sensitive `PRIVACY.MD` link intact.
+- Check relative links, heading targets and the final diff. Keep policy wording and licensing terms intact during layout changes.
+- Summarize the change, checks run, remaining risks and next step if work is unfinished. Include the Android version and device or emulator used for UI checks.
+
+## Commit messages
 
 - Never create or amend a Git commit.
 - Leave all changes uncommitted for manual review.
