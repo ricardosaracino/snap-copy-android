@@ -27,6 +27,7 @@ The original proposals were based on [main at 121d93c](https://github.com/ricard
 | [Strip metadata](strip-metadata.md)           | Planned | Create a cleaned photo in private working storage before sending it.                         | SM   |
 | [Android Share integration](android-share.md) | Planned | Make Snap Copy available in the Android Sharesheet for supported files and text.             | AS   |
 | [Snap Lens](snap-lens.md)                     | Planned | Turn document capture into a reviewed input for an existing phone upload.                    | SL   |
+| [Sender recovery](sender-recovery.md)         | Planned | Recover private sender status with a one-time code.                                          | RCV  |
 | [Transfer receipts](transfer-receipts.md)     | Planned | Report a confirmed local save for the exact file revision.                                   | TR   |
 | [Burn after download](burn-after-download.md) | Planned | Receive burn-enabled originals without consuming a failed or cancelled save.                 | BA   |
 | [Snap Copy Live](snap-copy-live.md)           | Planned | Pair from the scanner and keep approved offers available during the foreground session.      | PL   |
