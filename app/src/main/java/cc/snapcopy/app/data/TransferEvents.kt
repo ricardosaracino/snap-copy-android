@@ -4,9 +4,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.retryWhen
 import okhttp3.HttpUrl
@@ -36,11 +34,8 @@ internal class TransferEvents(root: HttpUrl, client: OkHttpClient = transferHttp
 
   fun watch(id: String, secure: Boolean) = watch(id, secure, null)
 
-  // Removing an unclaimed upload can change the file list without creating a receipt.
-  fun receipts(link: TransferLink, token: String) = merge(
-    watch(link.id, link.secure, token),
-    watch(link.id, link.secure).filter { it == TransferEvent.CHANGED },
-  )
+  // The private snapshot changes on every file edit, including removals without a receipt.
+  fun receipts(link: TransferLink, token: String) = watch(link.id, link.secure, token)
 
   private fun watch(id: String, secure: Boolean, token: String?): Flow<TransferEvent> = flow {
     val kind = if (token == null) "transfer" else "receipt"
@@ -72,7 +67,8 @@ internal class TransferEvents(root: HttpUrl, client: OkHttpClient = transferHttp
     var revision = -1L
     socket.subscribe(scope, token).collect { frame ->
       val type = frame.opt("type")
-      if (type == "error" && frame.opt("code") == "DENIED") throw TransferUnavailable()
+      // A rejected single-use ticket can have expired in transit. Reauthorize over HTTP.
+      if (type == "error") throw IOException("Event subscription failed")
       val current = frame.opt("epoch") as? String
       val next = when (val value = frame.opt("rev")) {
         is Long -> value
@@ -84,9 +80,10 @@ internal class TransferEvents(root: HttpUrl, client: OkHttpClient = transferHttp
       val event = when {
         epoch == null && type == "subscribed" -> TransferEvent.SUBSCRIBED
         current != epoch -> throw IOException("Unexpected event epoch")
+        next < revision -> return@collect
         type == "scope.ended" -> throw TransferUnavailable()
         type != change -> throw IOException("Unexpected transfer event")
-        next <= revision -> return@collect
+        next == revision -> return@collect
         else -> TransferEvent.CHANGED
       }
       epoch = current

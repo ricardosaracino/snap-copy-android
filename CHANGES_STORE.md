@@ -8,7 +8,7 @@
 - Frosted headers, buttons and menus on Android 12+.
 - A shorter header shows totals above colored badges.
 - Removed files briefly show Deleted.
-- Galleries refresh on reconnect.
+- Refresh files and receipts after reconnecting.
 - Enter a Secure Copy key or generate a six-word passphrase.
 - Picking a file again keeps its status.
 - Replacements start selected without old badges.

@@ -22,7 +22,7 @@ The screenshots show the home screen, a Standard Share with three photos selecte
 [GalleryViewModel](app/src/main/java/cc/snapcopy/app/GalleryViewModel.kt) manages downloads, retries and duplicate cleanup. [GalleryState](app/src/main/java/cc/snapcopy/app/GalleryState.kt) tracks the files, selections, transfer results and key prompt. When you leave the app, MainActivity passes the saved privacy preference to GalleryViewModel. By default it clears the gallery. If you choose to resume, it keeps the transfer and locks Secure Share.
 Both download modes use [TransferApi](app/src/main/java/cc/snapcopy/app/data/TransferApi.kt). Each file in a transfer has a separate UUID. The gallery uses it for selection, previews, downloads and retries. Replacing a file gives it a new UUID and leaves previously saved copies on the device. Dashed arrows show the paths specific to Secure Share and Secure Copy.
 
-While the activity is started, [TransferEvents](app/src/main/java/cc/snapcopy/app/data/TransferEvents.kt) watches for changes to the visible transfer. During uploads it also watches private receipts. [EventSocket](app/src/main/java/cc/snapcopy/app/data/EventSocket.kt) requests a single-use ticket per subscription with `POST /api/v2/event-tickets` and shares a WebSocket at `/api/v2/events`. GalleryViewModel refreshes the receiving file list over HTTPS after subscription and on each new revision. Sender checks private status when receipts or files change, even after a download is confirmed. The event stream carries no file contents. When the last subscription ends, the socket closes independently of downloads and receipt confirmations.
+While the activity is started, [TransferEvents](app/src/main/java/cc/snapcopy/app/data/TransferEvents.kt) watches for changes to the visible transfer. During uploads one private subscription covers file changes and receipts, including deletions without a receipt. [EventSocket](app/src/main/java/cc/snapcopy/app/data/EventSocket.kt) requests a single-use ticket per subscription with `POST /api/v2/event-tickets` and shares a WebSocket at `/api/v2/events`. GalleryViewModel refreshes the receiving file list over HTTPS after subscription and on each new revision. Sender checks private status when receipts or files change, even after a download is confirmed. The event stream carries no file contents. When the last subscription ends, the socket closes independently of downloads and receipt confirmations.
 
 [Sender](app/src/main/java/cc/snapcopy/app/Sender.kt) checks the private link, stages documents in the existing gallery, skips documents already in the queue and streams the selected originals through [ReverseApi](app/src/main/java/cc/snapcopy/app/data/ReverseApi.kt). Secure Copy publishes the v2 manifest for the transfer UUID before sending any ciphertext. Android validates the returned file UUID and the encrypted filename separately. Retries reuse the local selection, manifest and encrypted filename.
 
@@ -47,7 +47,7 @@ flowchart TD
   sender -->|Stage new documents| state
   sender -->|Stream selected files| reverse[ReverseApi]
   gallery -->|Observe visible transfer| events[TransferEvents]
-  sender -->|Watch receipts and file changes| events
+  sender -->|Watch private status| events
   events -->|Subscribe by transfer and mode| socket[EventSocket]
   socket -->|POST /api/v2/event-tickets| backend[Snap Copy API]
   socket <-->|WebSocket /api/v2/events| backend

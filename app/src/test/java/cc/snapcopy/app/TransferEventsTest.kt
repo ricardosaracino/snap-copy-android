@@ -13,10 +13,8 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
-import mockwebserver3.RecordedRequest
 import okhttp3.Call
 import okhttp3.EventListener
 import okhttp3.OkHttpClient
@@ -108,36 +106,27 @@ class TransferEventsTest {
     }
 
     @Test
-    fun senderObservesRemoteDeletionsAndPrivateReceiptsOnOneConnection() = runBlocking {
+    fun senderUsesOnePrivateSubscriptionForFileChangesAndReceipts() = runBlocking {
         val reader = "r".repeat(43)
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                if (request.target == "/api/v2/events") return socketResponse()
-                val scope = JSONObject(request.body!!.utf8()).getString("kind")
-                return ticketResponse(if (scope == "receipt") 'a' else 'b')
-            }
-        }
+        server.enqueue(ticketResponse('a'))
+        server.enqueue(socketResponse())
         withTimeout(7000) {
-            val updates = async { events.receipts(TransferLink("upload"), reader).take(3).toList() }
-            val subscriptions = List(2) { messages.receive() }.associateBy { it.second.getString("ticket").first() }
-            val (socket, grant) = subscriptions.getValue('a')
-            val (shared, file) = subscriptions.getValue('b')
-            assertSame(socket, shared)
-            val receipt = grant.getString("sub")
-            val transfer = file.getString("sub")
-            socket.event(receipt, "subscribed", 1)
-            socket.event(transfer, "subscribed", 1)
-            socket.event(transfer, "transfer.changed", 2)
-            socket.event(receipt, "receipt.changed", 2)
-            val observed = updates.await()
-            assertEquals(1, observed.count { it == TransferEvent.SUBSCRIBED })
-            assertEquals(2, observed.count { it == TransferEvent.CHANGED })
-            assertEquals(3, server.requestCount)
-            repeat(3) {
-                val request = server.takeRequest()
-                val kind = request.body?.let { if (it.size > 0) JSONObject(it.utf8()).optString("kind") else null }
-                assertEquals(if (kind == "receipt") "Bearer $reader" else null, request.headers["Authorization"])
-            }
+            val updates = async { events.receipts(TransferLink("upload"), reader).toList() }
+            val (socket, sub) = subscription('a')
+            socket.event(sub, "subscribed", 1)
+            socket.event(sub, "receipt.changed", 2)
+            socket.event(sub, "scope.ended", 1)
+            socket.event(sub, "receipt.changed", 3)
+            socket.event(sub, "scope.ended", 3)
+            assertEquals(
+                listOf(TransferEvent.SUBSCRIBED, TransferEvent.CHANGED, TransferEvent.CHANGED, TransferEvent.ENDED),
+                updates.await(),
+            )
+            assertEquals(2, server.requestCount)
+            val request = server.takeRequest()
+            assertEquals("receipt", JSONObject(request.body!!.utf8()).getString("kind"))
+            assertEquals("Bearer $reader", request.headers["Authorization"])
+            assertEquals(null, server.takeRequest().headers["Authorization"])
         }
     }
 
@@ -185,7 +174,7 @@ class TransferEventsTest {
     }
 
     @Test
-    fun expiredTicketsAreReplacedAndDenialStopsRetries() = runBlocking {
+    fun expiredAndDeniedTicketsAreReplacedUntilHttpEndsAccess() = runBlocking {
         withTimeout(7000) {
             server.enqueue(ticketResponse('a', "2001-01-01T00:00:00Z"))
             server.enqueue(ticketResponse('b'))
@@ -193,10 +182,8 @@ class TransferEventsTest {
             val updates = async { events.watch("one", true).toList() }
             val (socket, sub) = subscription('b')
             socket.send("""{"v":1,"sub":"$sub","type":"error","code":"DENIED"}""")
-            assertEquals(listOf(TransferEvent.ENDED), updates.await())
-            assertEquals(3, server.requestCount)
             server.enqueue(MockResponse.Builder().code(410).build())
-            assertEquals(listOf(TransferEvent.ENDED), events.watch("two", false).toList())
+            assertEquals(listOf(TransferEvent.ENDED), updates.await())
             assertEquals(4, server.requestCount)
         }
     }

@@ -1,6 +1,6 @@
 # Snap Copy for Android Privacy Policy
 
-Last updated: 2027-01-01
+Last updated: 2027-01-02
 
 Snap Copy for Android, developed by Ricardo Saracino, lets you send and receive files with [Snap Copy](https://snapcopy.cc/) without an account.
 
@@ -8,7 +8,7 @@ Snap Copy for Android, developed by Ricardo Saracino, lets you send and receive 
 
 The app uses HTTPS to fetch the file list and load previews as you browse. When you tap **Download**, it requests the selected files. The service receives your IP address, the transfer ID and the IDs of the files you request. Resuming a transfer or pulling down in the gallery can refresh the list.
 
-For live updates, the app sends the transfer ID and sharing mode over HTTPS to request a single-use ticket. It uses that ticket on a secure WebSocket to learn when to fetch the file list again. For private sender updates, the app uses a separate receipt token to request the ticket and check transfer status. The subscription ends when you leave or lock the gallery, switch transfers or put the app in the background. A download you already started can finish independently.
+For live updates, the app sends the transfer ID and sharing mode over HTTPS to request a single-use ticket. It uses that ticket on a secure WebSocket to learn when to fetch the file list again. While sending, the app uses one private subscription for file changes and receipts. It uses the separate receipt token over HTTPS to request a ticket and check transfer status. The socket carries a one-time ticket and change notifications without file contents or filenames. The subscription ends when you leave or lock the gallery, switch transfers or put the app in the background. A download you already started can finish independently.
 
 After Android saves a file, it sends a confirmation to the service. The sender can see which files transferred and when. If burn is enabled, the service removes the shared copy. Your downloaded copy stays on your device. Previews do not count as downloads.
 

@@ -34,6 +34,7 @@
 
 ### Technical Changes
 
+- Use one private subscription for receipt and file changes during Reverse Copy. Replace rejected tickets via HTTPS and ignore stale end events.
 - Refresh the README and Google Play screenshots. Add six reproducible [burn previews](README.md#burn-after-download) for both transfer directions and a [remote deletion preview](README.md#refreshing-and-downloading-files).
 - Check private upload status when the file list changes, including after a transfer is confirmed. Test remote deletion, replacement and access loss.
 - Share one [WebSocket](handoffs/websockets.md) across foreground subscriptions. Use fresh HTTPS tickets, reject stale revisions and retry dropped connections with bounded backoff. The service must support `/api/v2/event-tickets` and `/api/v2/events` for live updates.
