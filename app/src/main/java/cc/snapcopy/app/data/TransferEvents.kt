@@ -34,7 +34,7 @@ internal class TransferEvents(root: HttpUrl, client: OkHttpClient = transferHttp
 
   fun watch(id: String, secure: Boolean) = watch(id, secure, null)
 
-  // The private snapshot changes on every file edit, including removals without a receipt.
+  // The private scope also covers uploads, remote removal and expiry.
   fun receipts(link: TransferLink, token: String) = watch(link.id, link.secure, token)
 
   private fun watch(id: String, secure: Boolean, token: String?): Flow<TransferEvent> = flow {
@@ -67,23 +67,25 @@ internal class TransferEvents(root: HttpUrl, client: OkHttpClient = transferHttp
     var revision = -1L
     socket.subscribe(scope, token).collect { frame ->
       val type = frame.opt("type")
-      // A rejected single-use ticket can have expired in transit. Reauthorize over HTTP.
-      if (type == "error") throw IOException("Event subscription failed")
+      // Only HTTP can tell whether the grant outlived a rejected ticket.
+      if (type == "error") throw IOException("Subscription rejected")
       val current = frame.opt("epoch") as? String
       val next = when (val value = frame.opt("rev")) {
         is Long -> value
         is Int -> value.toLong()
         else -> -1L
       }
-      if (current.isNullOrEmpty() || next < 0) throw IOException("Invalid event revision")
+      if (current.isNullOrEmpty() || next !in 0L..9_007_199_254_740_991L) {
+        throw IOException("Invalid event revision")
+      }
 
       val event = when {
         epoch == null && type == "subscribed" -> TransferEvent.SUBSCRIBED
         current != epoch -> throw IOException("Unexpected event epoch")
-        next < revision -> return@collect
+        type == "scope.ended" && next < revision -> return@collect
         type == "scope.ended" -> throw TransferUnavailable()
         type != change -> throw IOException("Unexpected transfer event")
-        next == revision -> return@collect
+        next <= revision -> return@collect
         else -> TransferEvent.CHANGED
       }
       epoch = current

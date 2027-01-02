@@ -13,6 +13,16 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
+internal class InvalidTransferException(cause: Throwable? = null) :
+  IOException("This transfer has an invalid file list.", cause)
+
+internal class TransferUnavailable : IOException("File is no longer available.")
+
+internal fun accessEnded(status: Int) = when (status) {
+  401, 403, 404, 410 -> true
+  else -> false
+}
+
 internal val apiBase = "https://snapcopy.cc/api/v2/".toHttpUrl()
 
 internal val transferHttp = OkHttpClient.Builder()

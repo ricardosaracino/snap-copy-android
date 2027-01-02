@@ -19,10 +19,7 @@ internal class ReverseError(
   val reason: String,
 ) : IOException("Server returned HTTP $status.") {
 
-  val ended get() = when (status) {
-    401, 403, 404, 410 -> true
-    else -> false
-  }
+  val ended get() = accessEnded(status)
 }
 
 private val reverseHttp = transferHttp.newBuilder()

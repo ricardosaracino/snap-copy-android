@@ -34,6 +34,8 @@
 
 ### Technical Changes
 
+- Require UUID v4 on all incoming links. Share access expiry checks and reject event revisions outside the safe integer range.
+
 - Use one private subscription for receipt and file changes during Reverse Copy. Replace rejected tickets via HTTPS and ignore stale end events.
 - Refresh the README and Google Play screenshots. Add six reproducible [burn previews](README.md#burn-after-download) for both transfer directions and a [remote deletion preview](README.md#refreshing-and-downloading-files).
 - Check private upload status when the file list changes, including after a transfer is confirmed. Test remote deletion, replacement and access loss.
@@ -133,7 +135,7 @@
 - Open a Secure Share link or scan its QR code. Enter the encryption key and tap **Continue** to preview or download files. Your key stays on this device. Tap **Lock** to close the secure gallery.
 - Add **Deduplicate** before **Scan** to find identical files in the current save folder. Its icon shows a photo in front of a dashed frame. Choose **Keep newest** or **Keep oldest**, review the count and size, and confirm deletion. Show how many files were deleted or skipped, including when no duplicates were found. Explain how to include manual copies by choosing a subfolder. Built-in Downloads locations check only Snap Copy’s own files.
 - Add **App colors** to switch between the default Snap Copy palette and system light or dark mode with dynamic colors on Android 12 and newer. Remember the selection across launches.
-- Explain what Standard Share and Secure Share send to the service in the [Android privacy policy](PRIVACY.MD). Cover transfer keys, Recent apps, screenshot protection, scanner diagnostics, decrypted downloads, folder permissions and duplicate cleanup.
+- Explain what Standard Share and Secure Share send to the service in the [Android privacy policy](PRIVACY.md). Cover transfer keys, Recent apps, screenshot protection, scanner diagnostics, decrypted downloads, folder permissions and duplicate cleanup.
 
 ### Improved
 

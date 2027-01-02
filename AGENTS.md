@@ -2,7 +2,7 @@
 
 ## Start here
 
-[README](README.md) · [Privacy policy](PRIVACY.MD) · [License](LICENSE) · [Handoffs](handoffs/README.md) · [Changelog](CHANGES.md)
+[README](README.md) · [Privacy policy](PRIVACY.md) · [License](LICENSE) · [Handoffs](handoffs/README.md) · [Changelog](CHANGES.md)
 
 Run `git status --short` and review the relevant diff before editing. Preserve unrelated changes.
 
@@ -23,8 +23,10 @@ Run the applicable checks below before handing back changes. Work from the repos
   with empty transfer storage and the target schema. Follow the
   [Ops reset procedure](https://github.com/ricardosaracino/snap-copy-ops/blob/main/handoffs/sqlite-wal.md).
   Ordinary restarts reuse the current store. Never reset on startup or erase users’ saved copies.
-- Avoid Angular `@defer` and RxJS `defer()`. Keep cancellation, cleanup and retry behavior
-  covered by tests.
+- In Snap Copy Web, use Angular `@defer` only for the header's popup menus. Keep the
+  triggers available immediately and open the requested menu on the first click or keypress.
+  Render dialogs, key prompts and transfer views directly. Never use RxJS `defer()`.
+  Cover cancellation, cleanup and retries in tests.
 
 ## Git permissions
 
@@ -151,7 +153,7 @@ Fix new issues, rerun affected checks, and review the diff. Keep lint rules and 
 
 ## Documentation and handoff
 
-- Keep the README introduction and navigation above the detailed sections. Preserve section anchors, examples and third-party notices. Keep the case-sensitive `PRIVACY.MD` link intact.
+- Keep the README introduction and navigation above the detailed sections. Preserve section anchors, examples and third-party notices. Keep the case-sensitive `PRIVACY.md` link intact.
 - Check relative links, heading targets and the final diff. Keep policy wording and licensing terms intact during layout changes.
 - Summarize the change, checks run, remaining risks and next step if work is unfinished. Include the Android version and device or emulator used for UI checks.
 

@@ -41,9 +41,7 @@ internal class EventSocket(root: HttpUrl, private val client: OkHttpClient) : We
     val call = client.newCall(request.build())
     call.timeout().timeout(10, TimeUnit.SECONDS)
     return call.awaitResponse { response ->
-      when (response.code) {
-        401, 403, 404, 410 -> throw TransferUnavailable()
-      }
+      if (accessEnded(response.code)) throw TransferUnavailable()
       if (!response.isSuccessful) throw IOException("Ticket request failed")
       try {
         val body = response.json(maxBytes = 4096)

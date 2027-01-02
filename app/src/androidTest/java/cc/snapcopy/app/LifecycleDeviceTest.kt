@@ -55,16 +55,18 @@ class LifecycleDeviceTest {
             MainActivity::class.java,
         )
 
-        val cold = link("snapcopy-android-routing-check").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val coldId = "00000000-0000-4000-8000-000000000001"
+        val warmId = "00000000-0000-4000-8000-000000000002"
+        val cold = link(coldId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val activity = instrumentation.startActivitySync(cold) as MainActivity
         lateinit var receiver: GalleryViewModel
         try {
             instrumentation.runOnMainSync {
                 receiver = ViewModelProvider(activity)[GalleryViewModel::class.java]
-                assertEquals("snapcopy-android-routing-check", receiver.state.value.id)
-                activity.startActivity(link("snapcopy%20android%20warm"))
+                assertEquals(coldId, receiver.state.value.id)
+                activity.startActivity(link(warmId))
             }
-            withTimeout(10.seconds) { receiver.state.first { (id) -> id == "snapcopy android warm" } }
+            withTimeout(10.seconds) { receiver.state.first { (id) -> id == warmId } }
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
             instrumentation.waitForIdleSync()
@@ -121,7 +123,7 @@ class LifecycleDeviceTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val original = Intent(
             Intent.ACTION_VIEW,
-            "https://snapcopy.cc/download/original".toUri(),
+            "https://snapcopy.cc/download/00000000-0000-4000-8000-000000000001".toUri(),
             context,
             MainActivity::class.java
         )

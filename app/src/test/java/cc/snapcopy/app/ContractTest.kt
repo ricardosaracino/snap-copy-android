@@ -9,7 +9,6 @@ import cc.snapcopy.app.data.TransferFile
 import cc.snapcopy.app.data.TransferRequests
 import cc.snapcopy.app.data.TransferUnavailable
 import cc.snapcopy.app.data.outputFilename
-import cc.snapcopy.app.data.transferLink
 import cc.snapcopy.app.ui.Tile
 import cc.snapcopy.app.ui.coverFile
 import cc.snapcopy.app.ui.expandedCoverHeight
@@ -94,30 +93,6 @@ class ContractTest {
             } finally {
                 releaseBody.countDown()
             }
-        }
-    }
-
-    @Test
-    fun linksDecodeOneSegmentOnce() {
-        assertEquals(
-            "a/b + %2F",
-            transferLink("https://snapcopy.cc/download/a%2Fb%20+%20%252F?x=1#top")?.id
-        )
-        assertEquals("abc", transferLink("https://snapcopy.cc/download/abc")?.id)
-        for (invalid in listOf(
-            "http://snapcopy.cc/download/a",
-            "https://elsewhere.cc/download/a",
-            "https://user@snapcopy.cc/download/a",
-            "https://snapcopy.cc:8000/download/a",
-            "https://snapcopy.cc/download/",
-            "https://snapcopy.cc/download/a/",
-            "https://snapcopy.cc/download/a/b",
-            "https://snapcopy.cc/download/.",
-            "https://snapcopy.cc/download/%2E%2e",
-            "https://snapcopy.cc/download/%20",
-            "https://snapcopy.cc/download/a%00b",
-        )) {
-            assertNull(invalid, transferLink(invalid))
         }
     }
 

@@ -68,7 +68,7 @@ internal class DownloadClaim(
             if (source.request(4097)) return false
             return JSONObject(source.readUtf8()).opt("burned") == burn
           }
-          if (response.code in listOf(400, 401, 403, 404, 410)) return false
+          if (response.code == 400 || accessEnded(response.code)) return false
         }
       } catch (_: IOException) {
         // A lost response can mean the server committed. Retry only this confirmation.

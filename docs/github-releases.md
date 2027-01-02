@@ -6,6 +6,12 @@ On Windows, set `JAVA_HOME` to a JDK 21 installation and install Android SDK Pla
 
 Confirm the release version and choose a higher `versionCode` in [app/build.gradle.kts](../app/build.gradle.kts). Move only the changes going into that release from **Unreleased** to its draft in both [CHANGES.md](../CHANGES.md) and [CHANGES_STORE.md](../CHANGES_STORE.md). Keep the Play locale tags and check the 500-character limit for each language.
 
+Coordinate the APK with the [current API](https://github.com/ricardosaracino/snap-copy-api#sender-recovery-and-receipts)
+and [Web client](https://github.com/ricardosaracino/snap-copy-web). Test real UUID v4 links in both
+modes, successful saves, release on cancellation, receipt updates and expired invitations.
+Compare the signing identity with both copies of `assetlinks.json`. The Web footer serves the
+checked-in APK from `main`, so publish its matching SHA-256 file in the same commit.
+
 Run the [build, lint and device checks](../README.md#build-and-test) before signing. From the repository root, run the following command.
 
 ```powershell

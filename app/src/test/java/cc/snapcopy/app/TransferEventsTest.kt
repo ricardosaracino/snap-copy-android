@@ -106,18 +106,18 @@ class TransferEventsTest {
     }
 
     @Test
-    fun senderUsesOnePrivateSubscriptionForFileChangesAndReceipts() = runBlocking {
+    fun senderUsesOnlyThePrivateScopeForFileChangesAndReceipts() = runBlocking {
         val reader = "r".repeat(43)
         server.enqueue(ticketResponse('a'))
         server.enqueue(socketResponse())
         withTimeout(7000) {
             val updates = async { events.receipts(TransferLink("upload"), reader).toList() }
-            val (socket, sub) = subscription('a')
-            socket.event(sub, "subscribed", 1)
-            socket.event(sub, "receipt.changed", 2)
-            socket.event(sub, "scope.ended", 1)
-            socket.event(sub, "receipt.changed", 3)
-            socket.event(sub, "scope.ended", 3)
+            val (socket, receipt) = subscription('a')
+            socket.event(receipt, "subscribed", 1)
+            socket.event(receipt, "receipt.changed", 2)
+            socket.event(receipt, "scope.ended", 1)
+            socket.event(receipt, "receipt.changed", 3)
+            socket.event(receipt, "scope.ended", 3)
             assertEquals(
                 listOf(TransferEvent.SUBSCRIBED, TransferEvent.CHANGED, TransferEvent.CHANGED, TransferEvent.ENDED),
                 updates.await(),
@@ -174,17 +174,35 @@ class TransferEventsTest {
     }
 
     @Test
-    fun expiredAndDeniedTicketsAreReplacedUntilHttpEndsAccess() = runBlocking {
+    fun unsafeRevisionCannotEndAValidScope() = runBlocking {
+        withTimeout(7000) {
+            server.enqueue(ticketResponse('a'))
+            server.enqueue(socketResponse())
+            server.enqueue(MockResponse.Builder().code(410).build())
+            val updates = async { events.watch("one", false).toList() }
+            val (socket, id) = subscription('a')
+            socket.event(id, "subscribed", 1)
+            socket.send("""{"v":1,"sub":"$id","type":"scope.ended","epoch":"a","rev":9007199254740992}""")
+            assertEquals(listOf(TransferEvent.SUBSCRIBED, TransferEvent.ENDED), updates.await())
+            assertEquals(3, server.requestCount)
+        }
+    }
+
+    @Test
+    fun expiredAndDeniedTicketsRetryUntilHttpEndsAccess() = runBlocking {
         withTimeout(7000) {
             server.enqueue(ticketResponse('a', "2001-01-01T00:00:00Z"))
             server.enqueue(ticketResponse('b'))
             server.enqueue(socketResponse())
             val updates = async { events.watch("one", true).toList() }
             val (socket, sub) = subscription('b')
+            server.enqueue(MockResponse.Builder().code(401).build())
             socket.send("""{"v":1,"sub":"$sub","type":"error","code":"DENIED"}""")
-            server.enqueue(MockResponse.Builder().code(410).build())
             assertEquals(listOf(TransferEvent.ENDED), updates.await())
             assertEquals(4, server.requestCount)
+            server.enqueue(MockResponse.Builder().code(410).build())
+            assertEquals(listOf(TransferEvent.ENDED), events.watch("two", false).toList())
+            assertEquals(5, server.requestCount)
         }
     }
 

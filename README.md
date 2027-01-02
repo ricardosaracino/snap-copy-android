@@ -4,7 +4,7 @@ Snap Copy saves original files from [snapcopy.cc](https://snapcopy.cc/) to your 
 
 **[Open Snap Copy](https://snapcopy.cc/)** · [Screenshots](#screenshots) · [Reverse Copy](#reverse-copy) · [Receiving files](#receiving-files) · [Architecture](#architecture) · [Development](#development) · [Build and test](#build-and-test) · [GitHub APK](#github-release-apk) · [Play release](#play-release-and-verified-links)
 
-[Privacy policy](PRIVACY.MD) · [MIT license](LICENSE) · [Agent guide](AGENTS.md) · [Changelog](CHANGES.md)
+[Privacy policy](PRIVACY.md) · [MIT license](LICENSE) · [Agent guide](AGENTS.md) · [Changelog](CHANGES.md)
 
 ## Screenshots
 
@@ -246,7 +246,7 @@ Use `-AndroidCli` to supply a different executable path. The script renders into
 
 For dependency reviews, run `.\gradlew.bat :app:dependencies --configuration releaseRuntimeClasspath` to see what ships in the app. Use `debugUnitTestRuntimeClasspath` and `debugAndroidTestRuntimeClasspath` for the test suites. Run `.\gradlew.bat :buildEnvironment` to see the build plugins and the patched libraries pinned in the root build script.
 
-To exercise the link handler locally, run one of these commands with a real transfer ID. Secure Share requires a UUID. Enter the transfer key only in the app.
+To exercise the link handler locally, run one of these commands with a real transfer UUID. [Both link types](app/src/main/java/cc/snapcopy/app/data/TransferLink.kt) require a UUID v4. Enter the transfer key only in the app.
 
 ```sh
 adb shell am start -W -a android.intent.action.VIEW -d "https://snapcopy.cc/download/TRANSFER_ID" -n cc.snapcopy.app/.MainActivity
@@ -255,7 +255,7 @@ adb shell am start -W -a android.intent.action.VIEW -d "https://snapcopy.cc/secu
 
 ### File UUIDs in API v2
 
-Android 2.1.1 requires the [file UUID contract](handoffs/file-uuids.md) on `/api/v2`. Before rollout, verify the server returns a canonical lowercase UUID v4 in `uuid` for every listed and uploaded file. Missing, invalid or repeated IDs invalidate the listing. Missing or invalid IDs fail the upload acknowledgement. Older deployments that return only name-based identifiers are incompatible.
+Android requires the [file UUID contract](handoffs/file-uuids.md) on `/api/v2`. Before rollout, verify the server returns a canonical lowercase UUID v4 in `uuid` for every listed and uploaded file. Missing, invalid or repeated IDs invalidate the listing. Missing or invalid IDs fail the upload acknowledgement.
 
 The scanned link identifies the transfer. For an individual file Android requests `GET /download/:transferUuid/:fileUuid` or `GET /thumbnail/:transferUuid/:fileUuid` relative to the API base below. Standard Share also supports `GET /thumbnail/large/:transferUuid/:fileUuid`. A stale request cannot select another file by name. Secure Share uses the encrypted `filename` for local name decryption and authentication of previews and originals. A failed secure request never falls back to Standard Share.
 
@@ -302,11 +302,11 @@ Anyone with a Standard Share link or QR code can view previews and download avai
 
 Snap Copy scans QR codes on your device. On Android 13 and newer, Snap Copy asks Android to hide transfer previews in Recent apps. Secure Share also requests screenshot protection while the key prompt or gallery is open. Switching apps or tapping **Lock** closes the secure gallery. Saved files remain readable in the folder you chose.
 
-The [Android privacy policy](PRIVACY.MD) explains what the service receives, how the app handles transfer keys and downloads, and what the scanner and duplicate cleanup can access. The [Snap Copy Privacy Policy](https://snapcopy.cc/privacy-policy) explains how the service stores and removes files and how to contact us with privacy questions.
+The [Android privacy policy](PRIVACY.md) explains what the service receives, how the app handles transfer keys and downloads, and what the scanner and duplicate cleanup can access. The [Snap Copy Privacy Policy](https://snapcopy.cc/privacy-policy) explains how the service stores and removes files and how to contact us with privacy questions.
 
 ## License
 
-[MIT License](LICENSE) · Copyright © 2026 Ricardo Saracino
+[MIT License](LICENSE) · Copyright © 2026–2027 Ricardo Saracino
 
 [Android artwork](docs/reusable/) · [Original web artwork](https://github.com/ricardosaracino/snap-copy-web/tree/main/src)
 

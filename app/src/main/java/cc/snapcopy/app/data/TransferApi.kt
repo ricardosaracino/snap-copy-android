@@ -9,15 +9,9 @@ import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONException
 import org.json.JSONObject
-import java.io.IOException
 import java.io.InputStream
 import java.time.Instant
 import java.time.format.DateTimeParseException
-
-internal class InvalidTransferException(cause: Throwable? = null) :
-  IOException("This transfer has an invalid file list.", cause)
-
-internal class TransferUnavailable : IOException("File is no longer available.")
 
 internal fun fileUuid(value: Any?): String =
   (value as? String)?.takeIf(canonicalUuidV4::matches) ?: throw InvalidTransferException()
