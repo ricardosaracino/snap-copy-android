@@ -1,6 +1,8 @@
 package cc.snapcopy.app.ui
 
 import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.DropdownMenu
@@ -12,7 +14,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
@@ -33,40 +37,47 @@ internal enum class GalleryDialog(val title: String) {
 }
 
 @Composable
-internal fun GalleryOptions(
+internal fun BoxScope.GalleryOptions(
   enabled: Boolean,
   folderEnabled: Boolean,
+  onLock: (() -> Unit)?,
   onSelect: (GalleryDialog) -> Unit,
-  modifier: Modifier = Modifier,
 ) {
   var expanded by remember(enabled) { mutableStateOf(false) }
 
-  HeaderIconButton(
-    icon = R.drawable.ic_more_vert,
-    contentDescription = "Options",
-    onClick = { expanded = true },
-    modifier = modifier,
-    enabled = enabled,
-  ) {
-    DropdownMenu(
-      expanded = expanded,
-      onDismissRequest = { expanded = false },
-      modifier = Modifier.widthIn(min = 176.dp),
-      offset = DpOffset(0.dp, -HeaderButtonSize),
-      shape = MaterialTheme.shapes.extraLarge,
-      containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-      val padding = PaddingValues(horizontal = 20.dp)
-      GalleryDialog.entries.forEach { dialog ->
-        DropdownMenuItem(
-          text = { Text(dialog.title) },
-          onClick = {
-            expanded = false
-            onSelect(dialog)
-          },
-          enabled = dialog != GalleryDialog.FOLDER || folderEnabled,
-          contentPadding = padding,
-        )
+  val header = Modifier.align(Alignment.TopEnd)
+  val shape = MaterialTheme.shapes.extraLarge
+  // The anchor stays composed after dismissal. Retire the menu's blur with the popup.
+  val popup = Modifier.widthIn(min = 176.dp)
+  HeaderControls(if (expanded) header.alpha(0f) else header) {
+    if (onLock != null) HeaderIconButton(R.drawable.ic_lock, "Lock", onLock, enabled)
+    Box {
+      HeaderIconButton(
+        icon = R.drawable.ic_more_vert,
+        contentDescription = "Options",
+        onClick = { expanded = true },
+        enabled = enabled,
+      )
+      DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = { expanded = false },
+        modifier = if (expanded) popup.controlBlur(shape) else popup,
+        offset = DpOffset(0.dp, -HeaderButtonSize),
+        shape = shape,
+        containerColor = ControlBackground,
+      ) {
+        val padding = PaddingValues(horizontal = 20.dp)
+        GalleryDialog.entries.forEach { dialog ->
+          DropdownMenuItem(
+            text = { Text(dialog.title) },
+            onClick = {
+              expanded = false
+              onSelect(dialog)
+            },
+            enabled = dialog != GalleryDialog.FOLDER || folderEnabled,
+            contentPadding = padding,
+          )
+        }
       }
     }
   }

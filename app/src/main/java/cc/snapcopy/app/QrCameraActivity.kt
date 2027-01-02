@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import cc.snapcopy.app.data.transferLink
+import cc.snapcopy.app.ui.ControlBackdrop
 import cc.snapcopy.app.ui.FloatingControlSurface
 import cc.snapcopy.app.ui.HeaderBackButton
 import cc.snapcopy.app.ui.QrCameraPreview
@@ -84,27 +85,30 @@ class QrCameraActivity : ComponentActivity() {
           }
         }
 
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-          if (cameraAllowed && !cameraError) {
-            QrCameraPreview(
-              onCodes = codes@{ codes ->
-                if (isFinishing) {
-                  return@codes
-                }
+        ControlBackdrop(
+          modifier = Modifier.fillMaxSize().background(Color.Black),
+          background = {
+            if (cameraAllowed && !cameraError) {
+              QrCameraPreview(
+                onCodes = codes@{ codes ->
+                  if (isFinishing) {
+                    return@codes
+                  }
 
-                val link = codes.firstOrNull { transferLink(it) != null }
+                  val link = codes.firstOrNull { transferLink(it) != null }
 
-                if (link == null) {
-                  invalidCode = true
-                } else {
-                  setResult(RESULT_OK, Intent().putExtra(SCANNED_LINK, link))
-                  finish()
-                }
-              },
-              onError = { cameraError = true },
-            )
-          }
-
+                  if (link == null) {
+                    invalidCode = true
+                  } else {
+                    setResult(RESULT_OK, Intent().putExtra(SCANNED_LINK, link))
+                    finish()
+                  }
+                },
+                onError = { cameraError = true },
+              )
+            }
+          },
+        ) {
           HeaderBackButton(onClick = ::finish, contentDescription = "Close scanner")
 
           Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {

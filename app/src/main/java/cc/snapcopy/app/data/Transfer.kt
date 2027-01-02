@@ -11,6 +11,7 @@ data class TransferFile(
   val expiresAt: Instant? = null,
   private val localKey: String? = null,
   internal val encryptedName: String? = null,
+  val burn: Boolean = false,
   val securePreview: (suspend (TransferRequests) -> ByteArray)? = null,
 ) {
 
@@ -44,7 +45,7 @@ data class TransferLink(
 internal val canonicalUuidV4 =
   Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 private val secureId = Regex("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-private val grantPattern = Regex("[A-Za-z0-9_-]{43}")
+internal val grantPattern = Regex("[A-Za-z0-9_-]{43}")
 
 private fun uploadLink(id: String, secure: Boolean, token: String): TransferLink? {
   val normalized = id.lowercase()

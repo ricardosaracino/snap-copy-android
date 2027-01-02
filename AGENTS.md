@@ -75,10 +75,11 @@ For a new brief, use `handoffs/<topic>.md`. Record the goal, owning component, c
   or disable them together, including while the scanner opens.
 - Keep Theme, Save location and Privacy in the top-right `GalleryOptions` menu. Use the same
   menu labels as the dialog titles.
-- Use `FloatingControlSurface` for the header buttons and centered bottom bar. Give visible
-  actions equal widths in this order — Lock, Dedup, Scan, Download. Show Lock only for unlocked
-  secure transfers and keep Retry failed in the Download position. Use the theme’s primary
-  color for the gallery scrollbar.
+- Use `FloatingControlSurface` for the header buttons and centered bottom bar. Show Lock beside
+  Options only for unlocked secure transfers. Give the bottom actions equal widths. Use Dedup,
+  Scan and Download for receiving, and Choose files, Scan, Burn and Upload for sending. Show Burn
+  only when at least one upload can be edited. Keep Retry failed in the transfer action’s position.
+  Use the theme’s primary color for the gallery scrollbar.
 - Use the shared `ChoiceDialog` for Save location, Theme, Privacy and similar choices.
   Follow Save location’s layout with stacked, full-width `DialogOption` rows, a leading icon,
   a left-aligned label and supporting text. Keep the shared spacing, selection tint, outline

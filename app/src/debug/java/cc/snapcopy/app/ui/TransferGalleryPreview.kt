@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.tooling.preview.Preview
+import cc.snapcopy.app.BatchProgress
 import cc.snapcopy.app.Cleanup
 import cc.snapcopy.app.GalleryState
 import cc.snapcopy.app.KeyPrompt
@@ -19,25 +20,112 @@ import coil3.annotation.ExperimentalCoilApi
 import coil3.asImage
 import coil3.compose.AsyncImagePreviewHandler
 import coil3.compose.LocalAsyncImagePreviewHandler
-import java.time.LocalDate
-import java.time.ZoneId
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 // 1134 × 2016 px for the README and phone listing.
 private const val phone = "spec:width=432dp,height=768dp,dpi=420"
 
-private val deadline = LocalDate.now().atTime(16, 32, 51).atZone(ZoneId.systemDefault()).toInstant()
-
 @Preview(name = "Review uploads", device = phone)
 @Composable
 private fun ReviewUploadsPreview() {
-  PreviewScreen(uploadReview(secure = false))
+  val photos = samplePhotos()
+  PreviewScreen(uploadReview(photos.drop(3) + photos.take(3), secure = false))
 }
 
 @Preview(name = "Review secure uploads", device = phone)
 @Composable
 private fun ReviewSecureUploadsPreview() {
-  PreviewScreen(uploadReview(secure = true))
+  PreviewScreen(uploadReview(samplePhotos().reversed(), secure = true, burnAll = true))
+}
+
+@Preview(name = "Remote deletion", device = phone)
+@Composable
+private fun RemoteDeletionPreview() {
+  val upload = uploadReview(samplePhotos().take(2), secure = false)
+  val (kept, deleted) = upload.files
+  PreviewScreen(
+    upload.copy(
+      files = listOf(kept.copy(burn = false)),
+      selected = emptySet(),
+      results = mapOf(kept.key to SaveResult.Sent),
+      deleted = mapOf(deleted.key to IndexedValue(1, deleted)),
+    ),
+  )
+}
+
+@Preview(name = "Burn settings", device = phone)
+@Composable
+private fun BurnSettingsPreview() {
+  PreviewScreen(uploadReview(samplePhotos().take(2), secure = false))
+}
+
+@Preview(name = "Burned", device = phone)
+@Composable
+private fun BurnedPreview() {
+  PreviewScreen(confirmedUpload())
+}
+
+@Preview(name = "After burn", device = phone)
+@Composable
+private fun AfterBurnPreview() {
+  val upload = confirmedUpload()
+  val burned = upload.files.first()
+  PreviewScreen(upload.withFiles(upload.files.drop(1)).copy(burned = setOf(burned.key)))
+}
+
+// The sender shows both receipts for one second before removing the burned photo.
+@Composable
+private fun confirmedUpload(): GalleryState {
+  val upload = uploadReview(samplePhotos().take(2), secure = false)
+  return upload.copy(
+    selected = emptySet(),
+    results = upload.files.associate { file ->
+      file.key to if (file.burn) SaveResult.Burned else SaveResult.Transferred
+    },
+  )
+}
+
+@Preview(name = "Burn files", device = phone)
+@Composable
+private fun BurnFilesPreview() {
+  PreviewScreen(burnDownload())
+}
+
+@Preview(name = "Burning", device = phone)
+@Composable
+private fun BurningPreview() {
+  val download = burnDownload()
+  // The first save is confirmed and the second is waiting for acknowledgement.
+  PreviewScreen(
+    download.withFiles(download.files.drop(1)).copy(
+      burned = setOf(download.files.first().key),
+      progress = BatchProgress(
+        saved = 1,
+        fraction = 1f,
+        confirmingKey = download.files.last().key,
+        burning = true,
+        burned = 1,
+      ),
+    ),
+  )
+}
+
+@Preview(name = "Burn complete", device = phone)
+@Composable
+private fun BurnCompletePreview() {
+  val download = burnDownload()
+  PreviewScreen(download.withFiles(emptyList()).copy(burned = download.selected))
+}
+
+@Composable
+private fun burnDownload(): GalleryState {
+  val files = samplePhotos().take(2).map { it.copy(burn = true) }
+  return GalleryState(
+    id = "preview",
+    files = files,
+    selected = files.mapTo(mutableSetOf(), TransferFile::key),
+  )
 }
 
 @Preview(name = "Set transfer key", device = phone)
@@ -48,7 +136,7 @@ private fun SetTransferKeyPreview() {
       id = "preview",
       secure = true,
       keyPrompt = KeyPrompt(),
-      send = SendState(deadline, creatingKey = true),
+      send = SendState(Instant.MAX, creatingKey = true),
     ),
   )
 }
@@ -101,7 +189,7 @@ private fun TransferKeyPreview() {
 private fun TransferGalleryPreview() {
   val photos = samplePhotos()
   val files = listOf(
-    TransferFile("visit-notes", "Visit notes.txt", 248, null),
+    TransferFile("visit-notes", "Visit notes.txt", 248, null, burn = true),
     photos[0],
     photos[1],
     TransferFile("photo-locations", "Photo locations.txt", 376, null),
@@ -159,16 +247,18 @@ private fun photoTransfer(): GalleryState {
   )
 }
 
-@Composable
-private fun uploadReview(secure: Boolean): GalleryState {
-  val photos = samplePhotos()
-  val files = (if (secure) photos.reversed() else photos.drop(3) + photos.take(3)).map {
-    it.copy(uuid = null, localKey = "upload-${it.key}")
+private fun uploadReview(
+  photos: List<TransferFile>,
+  secure: Boolean,
+  burnAll: Boolean = false,
+): GalleryState {
+  val files = photos.mapIndexed { index, photo ->
+    photo.copy(uuid = null, localKey = "upload-${photo.key}", burn = burnAll || index == 0)
   }
   return GalleryState(
     id = "preview",
     secure = secure,
-    send = SendState(deadline),
+    send = SendState(Instant.MAX),
     files = files,
     selected = files.take(4).mapTo(mutableSetOf(), TransferFile::key),
   )

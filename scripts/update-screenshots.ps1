@@ -19,6 +19,13 @@ $screens = [ordered]@{
   SetTransferKey      = 'set-transfer-key.png'
   ReviewUploads       = 'review-uploads.jpg'
   ReviewSecureUploads = 'review-secure-uploads.jpg'
+  RemoteDeletion      = 'remote-deletion.jpg'
+  BurnSettings        = 'burn-settings.jpg'
+  Burned              = 'burned.jpg'
+  AfterBurn           = 'after-burn.jpg'
+  BurnFiles           = 'burn-files.jpg'
+  Burning             = 'burning.jpg'
+  BurnComplete        = 'burn-complete.png'
 }
 $listing = @{
   SelectFiles         = '01-select-files.jpg'

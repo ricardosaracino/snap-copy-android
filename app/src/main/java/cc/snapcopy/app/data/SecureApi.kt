@@ -198,6 +198,11 @@ class SecureApi(
     return Original(name, size, input)
   }
 
+  override fun consumed(file: TransferFile) {
+    val preview = file.securePreview as? Preview ?: return
+    visiblePreviews = visiblePreviews - preview
+  }
+
   override fun close() {
     visiblePreviews = emptySet()
     keys?.close()

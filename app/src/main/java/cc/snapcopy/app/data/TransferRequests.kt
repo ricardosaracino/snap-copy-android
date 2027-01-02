@@ -8,7 +8,7 @@ import java.io.InputStream
 import java.io.OutputStream
 
 /** One owner per list request or sequential batch. Cancel closes a blocked network read. */
-class TransferRequests {
+class TransferRequests(internal val confirming: (TransferFile) -> Unit = {}) {
 
   @Volatile
   private var cancelled = false
@@ -76,7 +76,11 @@ class TransferRequests {
     }
   }
 
-  fun <T> execute(call: Call, read: (Response) -> T): T {
+  fun <T> execute(
+    call: Call,
+    headers: (Response) -> Unit = {},
+    read: (Response) -> T,
+  ): T {
     synchronized(this) {
       checkActive()
       active = call
@@ -84,6 +88,8 @@ class TransferRequests {
 
     return try {
       call.execute().use { response ->
+        // Capture a lease before cancellation or a short/partial response can abort the read.
+        headers(response)
         checkActive()
 
         if (response.code == 404 || response.code == 410) {

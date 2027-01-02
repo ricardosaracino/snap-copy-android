@@ -97,7 +97,7 @@ class SecureGalleryDeviceTest {
         try {
             val options = compose.onNodeWithContentDescription("Options")
             val position = options.fetchSemanticsNode().boundsInRoot.center
-            val lock = compose.onNodeWithText("Lock")
+            val lock = compose.onNodeWithContentDescription("Lock")
             lock.assertDoesNotExist()
             unlock()
             assertEquals(position, options.fetchSemanticsNode().boundsInRoot.center)
@@ -120,10 +120,11 @@ class SecureGalleryDeviceTest {
                 assertEquals(!original, context.useSystemColors)
             }
 
-            val dedup = compose.onNodeWithText("Dedup").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val menu = options.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val button = lock.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            assertTrue(button.right <= dedup.left)
-            assertEquals(dedup.center.y, button.center.y, 1f)
+            assertEquals(menu.size, button.size)
+            assertEquals(menu.left, button.right, 1f)
+            assertEquals(menu.center.y, button.center.y, 1f)
             lock.performTouchInput { click() }
             compose.onNodeWithText("Unlock files").assertIsDisplayed()
             lock.assertDoesNotExist()
@@ -145,7 +146,7 @@ class SecureGalleryDeviceTest {
             model.reload()
         }
         compose.runOnIdle { assertEquals(setOf(fileUuid), model.state.value.selected) }
-        compose.onNodeWithText("Lock").performClick()
+        compose.onNodeWithContentDescription("Lock").performClick()
         compose.onNodeWithContentDescription("private.txt").assertDoesNotExist()
         compose.runOnIdle {
             assertTrue(closed)

@@ -4,18 +4,25 @@
 
 ### Added
 
-- Document [sender recovery](handoffs/sender-recovery.md), per-file receipts and burn after a confirmed save.
+- Confirm completed downloads in both modes. Use **Burn** for eligible uploads or tap an individual file’s flame. Show live transfer receipts in Reverse Copy. Keep saved copies on the device when the service removes a file.
 - Document proposed Android features and their acceptance tests in the [implementation handoffs](handoffs/README.md).
-- Add Reverse Copy for Standard Copy and Secure Copy. Scan a private upload QR code or open its link, choose files and review the selection in the gallery before uploading. The gallery heading shows the sending mode above the file counts and deadline. Track progress, cancel and retry failed uploads.
+- Add Reverse Copy for Standard Copy and Secure Copy. Scan a private upload QR code or open its link, choose files and review the selection in the gallery before uploading. Track progress, cancel and retry failed uploads.
 - Generate a six-word Secure Copy passphrase on the device or enter a key. Show or hide each field independently and require a matching confirmation before continuing.
 
 ### Improved
 
+- Limit the expanded gallery header to about 35% of the screen so more files are visible. Center **Upload** and **Download** above a single line of counts. On Android 12 and newer, blur the photo behind both lines as the header collapses. Use a translucent tint on older devices.
+- Place **Lock** beside **Options** for unlocked secure transfers. Show **Burn** in the theme’s primary color between **Scan** and **Upload** only when a file can be changed. Move selection to the top left of each tile and show an orange flame at the top right when burn is on. Remove the upload deadline and explanatory text from the gallery.
+- Use the same translucent charcoal background for the Options menu, floating controls and burn buttons in all themes. On Android 12 and newer, blur the area behind each floating button, menu and action bar while keeping icons and text sharp.
+- Hide filenames on gallery tiles while keeping them available to screen readers. Use rounded, dark badges with green text for Uploaded, Saved and Transferred, orange for Pending and Burning, and red for Failed, Deleted and Burned.
+- Refresh open receiving galleries automatically and after reconnecting. Combine bursts of changes and wait for active downloads to finish before updating the gallery.
 - Skip repeated document picks before querying the provider. Keep existing selections and upload results when adding more files.
 - Reuse gallery selections and results on metadata-only refreshes. Reduce allocations when scanning folders with many unique files.
 
 ### Fixed
 
+- Remove remotely deleted files from selection and retries in both galleries. Show **Deleted** for one second and preserve local originals and saved copies. Keep duplicate cleanup open if the transfer becomes unavailable.
+- Keep burned files in the sent and saved totals after their tiles disappear.
 - Track each file by its server UUID so a replacement with the same name, size and expiry starts with a fresh selection, preview and download result. Keep previously saved copies on the device.
 - Ignore late progress from cancelled or completed batches. Check file expiry again when a download response arrives, before opening the destination.
 - Skip conflicting folder entries during duplicate scans and recheck them after confirmation, before deleting any copy.
@@ -27,12 +34,16 @@
 
 ### Technical Changes
 
+- Refresh the README and Google Play screenshots. Add six reproducible [burn previews](README.md#burn-after-download) for both transfer directions and a [remote deletion preview](README.md#refreshing-and-downloading-files).
+- Check private upload status when the file list changes, including after a transfer is confirmed. Test remote deletion, replacement and access loss.
+- Share one [WebSocket](handoffs/websockets.md) across foreground subscriptions. Use fresh HTTPS tickets, reject stale revisions and retry dropped connections with bounded backoff. The service must support `/api/v2/event-tickets` and `/api/v2/events` for live updates.
+- Share cancellable HTTP handling for ticket requests and uploads. Cover reconnects, access denial, transfer switches, relocking and rotation during a save.
 - Clarify Git permissions and track each handoff in the [status index](handoffs/README.md).
 - Align README navigation and privacy formatting. Add [agent instructions](AGENTS.md#start-here) for QR scanning, sending and gallery checks.
 - Check the computer’s private upload link and deadline through API v2. Stream selected documents to the existing transfer.
 - Add transfer, encryption, picker and UI regression tests. Cover repeated picks, delayed responses, conflicting file information and cancellation across batches.
 - Update the architecture diagram, privacy documentation, handoffs and signed APK checklist. Generate the README and Google Play screenshots together from Compose previews, including secure uploads and failed downloads.
-- Share progress tracking, retry rules, key validation and filename handling across transfers. Share pending selection and accessibility state across choice dialogs. Use theme typography for gallery captions, badges and counts.
+- Share progress tracking, retry rules, key validation and filename handling across transfers. Share pending selection and accessibility state across choice dialogs. Use theme typography for gallery badges and counts.
 - Reuse one download buffer per batch and clear it after each file, including failures and cancellations. Consolidate test setup and cover partial uploads, retry priority and filename fallbacks. Standardize Kotlin, Gradle and resource formatting.
 - Update AndroidX Activity Compose to 1.13.1, Core KTX to 1.20.0, JNA to 5.19.1 and the JSON-java test dependency to 20261213.
 - Document why duplicate cleanup in Downloads requires All files access on Android 11 and newer. Limit the lint exception to that permission and verify that saving files and checking a granted folder work without it.

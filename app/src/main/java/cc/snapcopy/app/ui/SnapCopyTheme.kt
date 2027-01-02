@@ -12,9 +12,11 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -25,6 +27,7 @@ import androidx.core.content.edit
 import cc.snapcopy.app.R
 
 internal val Fuchsia = Color(0xFFED6AFF)
+internal val BurnOrange = Color(0xFFFF8904)
 
 private val Charcoal = Color(0xFF18181B)
 
@@ -62,6 +65,11 @@ private val LightColors = lightColorScheme(
   onPrimary = Color.White,
 )
 
+internal val ControlBackground = SnapCopyColors.surfaceContainerHighest.copy(alpha = .82f)
+internal val SuccessBadgeColor = Color(0xFF05DF72)
+internal val AlertBadgeColor = Color(0xFFFF6467)
+internal val BadgeBackground = Color.Black.copy(alpha = .8f)
+
 private val Context.appearance
   get() = getSharedPreferences("appearance", Context.MODE_PRIVATE)
 
@@ -91,14 +99,22 @@ internal fun FloatingControlSurface(
   content: @Composable () -> Unit,
 ) {
   val colors = MaterialTheme.colorScheme
-  Surface(
-    modifier = modifier,
-    shape = CircleShape,
-    color = colors.surfaceContainerHigh.copy(alpha = .87f),
-    contentColor = colors.primary,
-    shadowElevation = 4.dp,
-    content = content,
-  )
+  // The menu and floating buttons stay dark even when the surrounding screen is light.
+  val controls = remember(colors) {
+    if (colors.onSurface.luminance() > colors.surface.luminance()) colors
+    else colors.copy(primary = colors.inversePrimary, onSurface = colors.inverseOnSurface)
+  }
+
+  MaterialTheme(colorScheme = controls) {
+    Surface(
+      modifier = modifier.controlBlur(),
+      shape = CircleShape,
+      color = ControlBackground,
+      contentColor = controls.primary,
+      shadowElevation = 4.dp,
+      content = content,
+    )
+  }
 }
 
 @Composable

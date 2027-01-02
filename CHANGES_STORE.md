@@ -3,12 +3,17 @@
 ## Unreleased
 
 <en-US>
-- Scan a QR code to send files to your computer. Review the files, mode and deadline before uploading. Track failures by file count and retry them.
-- Use your own Secure Copy key or generate a six-word passphrase.
-- Picking a file again keeps its upload status.
-- Replacements start selected without the old Saved badge.
-- Cancelled downloads no longer affect the next progress bar.
-- Dedup skips files with conflicting details.
+- Send by QR code and track transfers.
+- Find Burn after Scan and Lock beside Options.
+- Frosted headers, buttons and menus on Android 12+.
+- A shorter header shows totals above colored badges.
+- Removed files briefly show Deleted.
+- Galleries refresh on reconnect.
+- Enter a Secure Copy key or generate a six-word passphrase.
+- Picking a file again keeps its status.
+- Replacements start selected without old badges.
+- Cancelling resets progress.
+- Dedup skips conflicting files.
 </en-US>
 
 ## [2.0.4] - Draft

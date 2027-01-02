@@ -2,29 +2,14 @@
 
 [Project handoffs](README.md) · [Shared feature brief](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/handoffs/burn-after-download.md) · [HTTP contract](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/HTTP.md)
 
-Receive burn-enabled originals without consuming a failed or cancelled save.
+## Sending and receiving
 
-Depends on the receipt contract and server-enforced exclusive claims.
+The [bottom bar](../app/src/main/java/cc/snapcopy/app/ui/SnapCopyScreen.kt) shows **Burn** between **Scan** and **Upload** or **Retry failed** when at least one upload can be edited. The button uses the primary color. The [gallery](../app/src/main/java/cc/snapcopy/app/ui/TransferGallery.kt) uses an orange flame to identify files marked for burn. Recipients can see this setting. Only the sender can change it. The [screenshots](../README.md#burn-after-download) show both directions. [Sender](../app/src/main/java/cc/snapcopy/app/Sender.kt) applies queued settings to uploads and sends published UUIDs for edits. A confirmed transfer locks the setting. A confirmed burn retires the row after one second and preserves its count.
 
-Related handoffs — [Transfer receipts](transfer-receipts.md)
+[DownloadClaim](../app/src/main/java/cc/snapcopy/app/data/DownloadClaim.kt) checks the response against the reviewed burn setting. It releases failed saves and retries an uncertain confirmation with the same claim. A missing file alone never proves a burn. A browser can confirm before writing to disk.
 
-## Delivery requirements
+## Verification
 
-Burn defaults off. A sender can toggle **Burn all** and individual fire icons. Apply the setting before publication for queued files. Lock changes during a claim. Explain that only a confirmed save removes the server copy. Unsupported clients must decline protected originals.
-
-After saving, use **Burning** in the pending colour and show burning and burned counts. Retry an uncertain confirmation with the same claim. Once deletion is confirmed, remove the row and preview on both sides. Keep the totals and completion summary even for an empty list. Never delete the saved destination.
-
-## Integration points
-
-Extend the verified save path used for receipts. Keep claim state per revision in the download queue.
-
-## Implementation
-
-1. Check destination availability before acquiring a lease. Stream through the protected path, validate Secure output, publish the destination and confirm once. No preview or dedup action can confirm.
-2. Release on failure, clean incomplete output and retain completed local copies. When the server confirms consumption remove the remote preview and show a clear outcome for other readers.
-
-## Acceptance
-
-Race a second phone, cancel at the folder picker, interrupt network service and rotate after save. Never fall back to an unprotected download.
+[ReverseCopyTest](../app/src/test/java/cc/snapcopy/app/ReverseCopyTest.kt) and [DeliveryTest](../app/src/test/java/cc/snapcopy/app/DeliveryTest.kt) passed for burn updates, claims, receipts and cleanup. The [gallery tests](../app/src/androidTest/java/cc/snapcopy/app/GalleryDeviceTest.kt) and [upload tests](../app/src/androidTest/java/cc/snapcopy/app/ReverseCopyDeviceTest.kt) check the order and visibility of actions, flame placement, badge colors, selection and one-line totals after removal. Test competing devices against the matching API before release.
 
 **Cross-client check [BA](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/TESTING.md#scenarios)** — Race two readers, abort one, confirm a retry and replay the old confirmation after a replacement. Only the confirmed revision becomes unavailable.

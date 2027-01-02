@@ -1,6 +1,8 @@
 package cc.snapcopy.app
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -11,14 +13,22 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -32,12 +42,16 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import cc.snapcopy.app.data.TransferFile
 import cc.snapcopy.app.data.TransferRequests
+import cc.snapcopy.app.ui.AlertBadgeColor
+import cc.snapcopy.app.ui.BurnOrange
 import cc.snapcopy.app.ui.SnapCopyScreen
 import cc.snapcopy.app.ui.SnapCopyTheme
+import cc.snapcopy.app.ui.SuccessBadgeColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import org.junit.After
@@ -78,10 +92,16 @@ class GalleryDeviceTest {
         return TransferFile(key, filename, 12, Uri.fromFile(output).toString())
     }
 
-    private fun photoBytes(width: Int, height: Int): ByteArray {
+    private fun photoBytes(
+        width: Int,
+        height: Int,
+        color: Int = android.graphics.Color.rgb(56, 90, 72),
+        draw: Bitmap.() -> Unit = {}
+    ): ByteArray {
         val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         try {
-            image.eraseColor(android.graphics.Color.rgb(56, 90, 72))
+            image.eraseColor(color)
+            image.draw()
             val output = ByteArrayOutputStream()
             check(image.compress(Bitmap.CompressFormat.PNG, 100, output))
             return output.toByteArray()
@@ -132,7 +152,7 @@ class GalleryDeviceTest {
     }
 
     @Test
-    fun orderedCoverFluidRowsCaptionsAndDocumentFallback() {
+    fun orderedCoverFluidRowsAndAccessibleDocumentNames() {
         val longName =
             "a-long-original-photo-name-that-must-ellipsize-while-remaining-accessible.jpg"
         val docs = TransferFile("doc", "notes.pdf", 450, null)
@@ -170,6 +190,7 @@ class GalleryDeviceTest {
         compose.onNodeWithTag("gallery").performScrollToKey("a")
         compose.onNodeWithTag("tile-a").performClick()
         compose.onNodeWithContentDescription(longName).assertExists()
+        compose.onNodeWithText(longName, useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("tile-a").assert(
             SemanticsMatcher.expectValue(
                 SemanticsProperties.StateDescription,
@@ -193,7 +214,7 @@ class GalleryDeviceTest {
         compose.onNodeWithTag("brand-cover", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("0 files", substring = true).assertDoesNotExist()
         compose.onNodeWithText("This transfer is empty.", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("Download").assertDoesNotExist()
+        compose.onNode(hasText("Download") and hasClickAction()).assertDoesNotExist()
     }
 
     @Test
@@ -291,6 +312,165 @@ class GalleryDeviceTest {
     }
 
     @Test
+    fun downloadCoverAndSelectionStayAlignedWithAndWithoutBurn() {
+        val file = photo("portrait", 80, 100)
+        val state = mutableStateOf(GalleryState(id = "share", files = listOf(file)))
+        showGallery(state)
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("cover-portrait", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        val cover = compose.onNodeWithTag("gallery-header").fetchSemanticsNode().boundsInRoot
+        val title = compose.onNode(heading and hasText("Download")).assertIsDisplayed().fetchSemanticsNode()
+        assertEquals(cover.center.x, title.boundsInRoot.center.x, 1f)
+        val counts = compose.onNodeWithText("1 file · 0 selected").assertIsDisplayed().fetchSemanticsNode()
+        assertEquals(cover.center.x, counts.boundsInRoot.center.x, 1f)
+
+        fun checkTile() {
+            val tile = compose.onNodeWithTag("tile-portrait").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val marker = compose.onNodeWithTag("marker-portrait", useUnmergedTree = true)
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertEquals(cover.bottom, tile.top, 1f)
+            assertTrue(marker.right < tile.center.x && marker.bottom < tile.center.y)
+        }
+        checkTile()
+        compose.runOnIdle {
+            state.value = state.value.copy(
+                secure = true, files = listOf(file.copy(burn = true)), selected = setOf(file.key)
+            )
+        }
+        checkTile()
+        val burn = compose.onNodeWithTag("burn-portrait", useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode()
+        assertTrue(burn.boundsInRoot.left > cover.center.x)
+        compose.onNodeWithText("Burn", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("tile-portrait").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Selected. Burn after saving")
+        )
+        compose.runOnIdle {
+            state.value = state.value.withFiles(emptyList()).copy(burned = setOf(file.key))
+        }
+        compose.onNodeWithTag("tile-portrait").assertDoesNotExist()
+        compose.onNodeWithText("1 saved · 1 burned").assertIsDisplayed()
+        compose.onNodeWithText("No files left in this share.", substring = true).assertIsDisplayed()
+    }
+
+    private fun assertWhiteTextContrast(background: Color) {
+        val contrast = 1.05f / (background.luminance() + .05f)
+        assertTrue("White text contrast was $contrast", contrast >= 4.5f)
+    }
+
+    @Test
+    fun statusBadgesUseColoredTextWithoutIconsOrFilenames() {
+        val file = TransferFile("doc", "notes.pdf", 450, null)
+        val gallery = GalleryState(id = "share", files = listOf(file))
+        val state = mutableStateOf(gallery)
+        showGallery(state)
+        val marker = compose.onNodeWithTag("marker-doc", useUnmergedTree = true)
+
+        fun checkBadge(label: String, expected: Color, next: GalleryState) {
+            compose.runOnIdle { state.value = next }
+            val pixels = marker.assertIsDisplayed().assert(hasText(label)).captureToImage().toPixelMap()
+            assertTrue("Wrong $label text color", (0 until pixels.height).any { y ->
+                (0 until pixels.width).any { x ->
+                    val pixel = pixels[x, y]
+                    kotlin.math.abs(pixel.red - expected.red) < .03f &&
+                        kotlin.math.abs(pixel.green - expected.green) < .03f &&
+                        kotlin.math.abs(pixel.blue - expected.blue) < .03f
+                }
+            })
+            compose.onNodeWithContentDescription(file.filename).assertExists()
+            compose.onNodeWithText(file.filename, useUnmergedTree = true).assertDoesNotExist()
+        }
+
+        fun result(result: SaveResult) = gallery.copy(results = mapOf(file.key to result))
+        checkBadge("Saved", SuccessBadgeColor, result(SaveResult.Saved))
+        checkBadge("Failed", AlertBadgeColor, result(SaveResult.Failed("Offline")))
+        checkBadge("Uploaded", SuccessBadgeColor, result(SaveResult.Sent))
+        checkBadge("Transferred", SuccessBadgeColor, result(SaveResult.Transferred))
+        checkBadge("Burned", AlertBadgeColor, result(SaveResult.Burned))
+        checkBadge("Pending", BurnOrange, result(SaveResult.Saved).copy(unconfirmed = setOf(file.key)))
+        checkBadge("Deleted", AlertBadgeColor, gallery.copy(
+            files = emptyList(), deleted = mapOf(file.key to IndexedValue(0, file))
+        ))
+        compose.onNodeWithTag("tile-doc").assertHasNoClickAction()
+        compose.onNodeWithTag("burn-doc", useUnmergedTree = true).assertDoesNotExist()
+        compose.runOnIdle {
+            state.value = gallery.copy(progress = BatchProgress(fraction = 1f, confirmingKey = file.key, burning = true))
+        }
+        marker.assert(hasText("Burning"))
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 31)
+    fun coverSoftensPhotoDetailOnlyBehindTheCaption() {
+        val bytes = photoBytes(240, 180, android.graphics.Color.WHITE) {
+            val canvas = Canvas(this)
+            val stripe = Paint().apply { strokeWidth = 4f }
+            for (x in 2 until width step 8) {
+                canvas.drawLine(x.toFloat(), 0f, x.toFloat(), height.toFloat(), stripe)
+            }
+        }
+        val photo = TransferFile("striped", "striped.png", bytes.size.toLong(), null) { bytes }
+        showGallery(mutableStateOf(GalleryState(id = "photos", secure = true, files = listOf(photo))))
+        val header = compose.onNodeWithTag("gallery-header")
+        val counts = compose.onNodeWithText("1 file · 0 selected")
+
+        // Stay between Back and the left edge of the counts even with Lock in the header.
+        fun PixelMap.stripeRange(y: Int): Float {
+            val samples = (width / 5 until width / 4).map { x -> this[x, y].red }
+            return samples.max() - samples.min()
+        }
+
+        compose.waitUntil(10_000) {
+            val pixels = header.captureToImage().toPixelMap()
+            pixels.stripeRange(pixels.height / 3) > .7f
+        }
+        fun checkFrost() {
+            val top = header.fetchSemanticsNode().boundsInRoot.top
+            val y = (counts.fetchSemanticsNode().boundsInRoot.center.y - top).toInt()
+            val pixels = header.captureToImage().toPixelMap()
+            val detail = pixels.stripeRange(y)
+            assertTrue("Stripe contrast behind counts was $detail", detail < .06f)
+            assertTrue("Photo obscured by a dark shadow", pixels[pixels.width / 4, y].red > .16f)
+        }
+        checkFrost()
+        compose.onNodeWithTag("gallery").performTouchInput { swipeUp() }
+        checkFrost()
+    }
+
+    @Test
+    fun brightCoverKeepsBothLinesReadableWhenExpandedAndCollapsed() {
+        val bytes = photoBytes(120, 90, android.graphics.Color.WHITE)
+        val photo = TransferFile("bright", "bright.png", bytes.size.toLong(), null) { bytes }
+        showGallery(mutableStateOf(GalleryState(id = "photos", secure = true, files = listOf(photo))))
+
+        val header = compose.onNodeWithTag("gallery-header")
+        val heading = compose.onNode(hasText("Download") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        val counts = compose.onNodeWithText("1 file · 0 selected")
+        compose.waitUntil(10_000) {
+            val pixels = header.captureToImage().toPixelMap()
+            pixels[pixels.width / 4, pixels.height / 2].luminance() > .7f
+        }
+
+        fun checkContrast() {
+            val pixels = header.captureToImage().toPixelMap()
+            val top = header.fetchSemanticsNode().boundsInRoot.top
+            for (line in listOf(heading, counts)) {
+                val y = (line.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.center.y - top).toInt()
+                // Sample beside the centered text, clear of the glyphs and header buttons.
+                assertWhiteTextContrast(pixels[pixels.width / 4, y])
+            }
+        }
+
+        val expanded = header.fetchSemanticsNode().size.height
+        checkContrast()
+        compose.onNodeWithTag("gallery").performTouchInput { swipeUp() }
+        assertTrue(header.fetchSemanticsNode().size.height < expanded)
+        checkContrast()
+    }
+
+    @Test
     fun backAndOptionsStayAlignedAsTheCoverCollapses() {
         val file = photo("header", 120, 90)
         val screen = mutableStateOf(GalleryState(id = "photos", files = listOf(file)))
@@ -310,7 +490,8 @@ class GalleryDeviceTest {
         assertTrue(header.fetchSemanticsNode().boundsInRoot.height < cover.height)
         assertEquals(left, back.fetchSemanticsNode().boundsInRoot)
         assertEquals(right, options.fetchSemanticsNode().boundsInRoot)
-        val title = compose.onNodeWithText("Snap Copy").assertIsDisplayed().fetchSemanticsNode()
+        val title = compose.onNode(hasText("Download") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+            .assertIsDisplayed().fetchSemanticsNode()
         assertTrue(title.boundsInRoot.left > left.right)
         assertTrue(title.boundsInRoot.right < right.left)
 
@@ -412,7 +593,7 @@ class GalleryDeviceTest {
         compose.onNodeWithTag("gallery").assertDoesNotExist()
         compose.onNodeWithTag("brand-cover", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("60 files", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("Download").assertDoesNotExist()
+        compose.onNode(hasText("Download") and hasClickAction()).assertDoesNotExist()
 
         compose.runOnIdle { state.value = gallery.copy(listRevision = 1) }
         assertEquals(top, tile.assertIsDisplayed().getUnclippedBoundsInRoot().top)

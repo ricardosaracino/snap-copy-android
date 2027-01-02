@@ -1,6 +1,6 @@
 # Snap Copy for Android Privacy Policy
 
-Last updated: 2026-12-30
+Last updated: 2027-01-01
 
 Snap Copy for Android, developed by Ricardo Saracino, lets you send and receive files with [Snap Copy](https://snapcopy.cc/) without an account.
 
@@ -8,13 +8,17 @@ Snap Copy for Android, developed by Ricardo Saracino, lets you send and receive 
 
 The app uses HTTPS to fetch the file list and load previews as you browse. When you tap **Download**, it requests the selected files. The service receives your IP address, the transfer ID and the IDs of the files you request. Resuming a transfer or pulling down in the gallery can refresh the list.
 
+For live updates, the app sends the transfer ID and sharing mode over HTTPS to request a single-use ticket. It uses that ticket on a secure WebSocket to learn when to fetch the file list again. For private sender updates, the app uses a separate receipt token to request the ticket and check transfer status. The subscription ends when you leave or lock the gallery, switch transfers or put the app in the background. A download you already started can finish independently.
+
+After Android saves a file, it sends a confirmation to the service. The sender can see which files transferred and when. If burn is enabled, the service removes the shared copy. Your downloaded copy stays on your device. Previews do not count as downloads.
+
 ### Reverse Copy
 
 The app checks private upload links with the service. When you choose files, Android grants access to the documents you picked. Snap Copy reads their names, sizes and available previews for review. It keeps the document identifiers in memory so it can skip files already in the upload queue. It sends selected files only when you tap **Upload** or retry a failed upload. A cloud provider may download documents to your device when you preview or send them.
 
 Standard Copy sends filenames and original contents. Secure Copy encrypts filenames, files and any previews on your device. It sends the encrypted transfer key and the information needed to unlock it with your separate key. **Generate passphrase** picks six random words on your device. Snap Copy never sends the key you enter or generate to the service.
 
-The QR code on your computer contains a private upload link. Anyone with that link can change or delete files until write access ends. Snap Copy keeps the write token and upload selection in memory and excludes them from saved screen state. Leaving the app with **Clear gallery on opening** cancels pending uploads. Files already uploaded remain subject to service retention.
+The QR code on your computer contains a private upload link. Anyone with that link can change or delete files, set burn on eligible files and view transfer receipts until the invitation closes. A browser can confirm before a file reaches disk. Snap Copy keeps the write token, receipt token and upload selection in memory and excludes them from saved screen state. Leaving the app with **Clear gallery on opening** cancels pending uploads. Files already uploaded remain subject to service retention.
 
 ### Standard Share
 
@@ -24,7 +28,7 @@ The service processes filenames and file contents and generates previews for sup
 
 You need the transfer key as well as the link or QR code. Share them separately. When you tap **Continue**, the app fetches the information it needs to check your key on the device. It never sends the key to the service, adds it to the link or saves it for later.
 
-The service can see encrypted filenames, the sizes of encrypted files and expiry times. Your device decrypts filenames and previews for display and decrypts selected files as you download them.
+The service can see encrypted filenames, the sizes of encrypted files and expiry times. Your device decrypts filenames for screen readers and saving, displays decrypted previews and decrypts selected files as you download them.
 
 The unlocked session stays in memory. Snap Copy hides the secure gallery when you go Home or switch apps. You need the key again to reopen the transfer. An active download can keep using the session until it finishes or you cancel it. Opening the scanner, folder picker or access settings from Snap Copy keeps the session open.
 

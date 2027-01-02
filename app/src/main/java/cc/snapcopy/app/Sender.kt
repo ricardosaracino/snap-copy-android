@@ -1,10 +1,13 @@
 package cc.snapcopy.app
 
+import cc.snapcopy.app.data.Delivery
 import cc.snapcopy.app.data.FileNames
 import cc.snapcopy.app.data.ReverseApi
 import cc.snapcopy.app.data.ReverseError
 import cc.snapcopy.app.data.SecureKeys
 import cc.snapcopy.app.data.SecureManifest
+import cc.snapcopy.app.data.TransferEvent
+import cc.snapcopy.app.data.TransferEvents
 import cc.snapcopy.app.data.TransferFile
 import cc.snapcopy.app.data.TransferKeyMismatch
 import cc.snapcopy.app.data.TransferLink
@@ -16,9 +19,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withPermit
@@ -38,7 +49,11 @@ internal class Sender(
   private var work: Job? = null
   private var expiry: Job? = null
   private val files = mutableMapOf<String, UploadFile>()
-  private val sourceIds = mutableSetOf<String>()
+  private val sourceIds = mutableMapOf<String, String>()
+  private val uploaded = mutableMapOf<String, String>()
+  private val edits = mutableSetOf<Job>()
+  private val revision = MutableStateFlow(0L)
+  private var reader: String? = null
   private var keys: SecureKeys? = null
   private var manifest: SecureManifest? = null
   private var published = false
@@ -53,6 +68,10 @@ internal class Sender(
     expiry = null
     files.clear()
     sourceIds.clear()
+    reader = null
+    uploaded.clear()
+    edits.toList().forEach { it.cancel() }
+    edits.clear()
     keys?.close()
     keys = null
     manifest = null
@@ -75,7 +94,8 @@ internal class Sender(
       try {
         val checked = api.check(target)
         ensureActive()
-        val deadline = minOf(state.value.send?.deadline ?: checked, checked)
+        reader = checked.receiptToken
+        val deadline = minOf(state.value.send?.deadline ?: checked.deadline, checked.deadline)
         expiry?.cancel()
         expiry = scope.launch {
           delay(Duration.between(Instant.now(), deadline).toMillis().coerceAtLeast(1L))
@@ -87,10 +107,14 @@ internal class Sender(
             refreshing = false,
             listRevision = it.listRevision + 1,
             refreshError = null,
-            send = SendState(deadline, creatingKey = target.secure && manifest == null),
+            send = it.send?.copy(
+              deadline = deadline,
+              creatingKey = target.secure && manifest == null,
+            ),
             keyPrompt = if (target.secure && keys == null) KeyPrompt() else null,
           )
         }
+        revision.value++
       } catch (error: Exception) {
         ensureActive()
         if (error.accessEnded()) {
@@ -200,7 +224,7 @@ internal class Sender(
       }
 
       val rows = additions.map { (id, source) ->
-        sourceIds.add(id)
+        sourceIds[id] = source.file.key
         files[source.file.key] = source
         source.file
       }
@@ -218,6 +242,7 @@ internal class Sender(
       val ready = gallery.copy(send = gallery.send?.copy(picking = false), notice = message)
       if (rows.isEmpty()) ready else ready.copy(
         files = gallery.files + rows,
+        deleted = gallery.deleted - rows.map(TransferFile::key),
         selected = rows.mapTo(gallery.selected.toMutableSet(), TransferFile::key),
       )
     }
@@ -228,6 +253,7 @@ internal class Sender(
     val target = link ?: return
     val current = state.value
     if (current.locked || current.refreshing || current.galleryHidden) return
+    if (current.send?.changingBurn?.isNotEmpty() == true) return
     val targets = current.batchTargets(current.retryFailed)
     if (targets.isEmpty()) return
     val batch = keys
@@ -235,7 +261,7 @@ internal class Sender(
     work = scope.launch(start = CoroutineStart.UNDISPATCHED) {
       val tracker = state.startBatch(targets)
       try {
-        api.check(target)
+        reader = api.check(target).receiptToken
         if (target.secure && !published) {
           api.publish(target, requireNotNull(batch).manifest.json)
           published = true
@@ -244,7 +270,10 @@ internal class Sender(
           ensureActive()
           val source = files.getValue(file.key)
           val result = try {
-            api.upload(target, source, batch, tracker::progress)
+            val uuid = api.upload(target, source, batch, file.burn, tracker::progress)
+            ensureActive()
+            uploaded[file.key] = uuid
+            files.remove(file.key)
             SaveResult.Sent
           } catch (failure: Exception) {
             ensureActive()
@@ -274,8 +303,138 @@ internal class Sender(
       } finally {
         if (link === target && state.value.progress != null) {
           state.update { it.copy(progress = null) }
+          revision.value++
           idle()
         }
+      }
+    }
+  }
+
+  fun toggleBurn(key: String?) {
+    val target = link ?: return
+    val current = state.value
+    if (key == null && current.send?.changingBurn?.isNotEmpty() == true) return
+    val targets = current.files.filter { (key == null || key == it.key) && current.canBurn(it.key) }
+    val enabled = targets.any { !it.burn }
+    val changes = targets.filter { it.burn != enabled }.mapTo(mutableSetOf()) { it.key }
+    if (changes.isEmpty()) return
+    val uuids = changes.mapNotNull(uploaded::get)
+    if (uuids.isEmpty()) {
+      applyBurn(changes, enabled)
+      return
+    }
+
+    state.update { it.copy(send = it.send?.copy(changingBurn = it.send.changingBurn + changes)) }
+    val edit = scope.launch {
+      try {
+        api.burn(target, uuids, enabled)
+        ensureActive()
+        applyBurn(changes, enabled)
+      } catch (error: Exception) {
+        ensureActive()
+        if (error.accessEnded()) ended()
+        else state.update { it.copy(notice = "Couldn’t update burn. Check the files and retry.") }
+      } finally {
+        if (link === target) {
+          state.update {
+            it.copy(send = it.send?.copy(changingBurn = it.send.changingBurn - changes))
+          }
+          revision.value++
+        }
+      }
+    }
+    edits.add(edit)
+    edit.invokeOnCompletion { edits.remove(edit) }
+  }
+
+  private fun applyBurn(changes: Set<String>, enabled: Boolean) {
+    state.update { current ->
+      current.copy(files = current.files.map { file ->
+        if (file.key in changes && current.results[file.key] != SaveResult.Transferred &&
+          current.results[file.key] != SaveResult.Burned
+        ) file.copy(burn = enabled) else file
+      })
+    }
+  }
+
+  // Collect only in the foreground. Use the private grant for tickets and snapshots, never writes.
+  suspend fun observeReceipts(
+    watch: (TransferLink, String) -> Flow<TransferEvent> = TransferEvents.shared::receipts,
+  ) {
+    state.map {
+      // A transferred file can still be deleted while the invitation is open.
+      if (it.galleryHidden || it.send == null || it.progress != null) null
+      else if (it.results.values.any { r -> r == SaveResult.Sent || r == SaveResult.Transferred }) {
+        reader
+      } else null
+    }.distinctUntilChanged().collectLatest { token ->
+      val target = link ?: return@collectLatest
+      if (token == null) return@collectLatest
+      // SUBSCRIBED fetches the initial snapshot. Later batches may race a download.
+      merge(watch(target, token), revision.drop(1).map { TransferEvent.CHANGED })
+        .conflate().collect { event ->
+          if (event == TransferEvent.ENDED) {
+            if (link === target) ended()
+            return@collect
+          }
+          delay(150)
+          val before = revision.value
+          try {
+            val snapshot = api.status(target, token)
+            currentCoroutineContext().ensureActive()
+            if (link === target && before == revision.value && state.value.progress == null) {
+              applyStatus(target, snapshot)
+            }
+          } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (link === target && error.accessEnded()) ended()
+          }
+        }
+    }
+  }
+
+  private fun applyStatus(target: TransferLink, snapshot: Map<String, Delivery>) {
+    val burned = mutableSetOf<String>()
+    val deleted = mutableSetOf<String>()
+    val current = state.value
+    val results = current.results.toMutableMap()
+    val rows = current.files.mapNotNull { file ->
+      val uuid = uploaded[file.key] ?: return@mapNotNull file
+      if (results[file.key] == SaveResult.Burned) return@mapNotNull file
+      val row = snapshot[uuid]
+      if (row == null || (!row.available && !row.burn)) {
+        deleted.add(file.key)
+        results.remove(file.key)
+        uploaded.remove(file.key)
+        return@mapNotNull null
+      }
+      if (row.transferred) {
+        results[file.key] = if (row.burn) {
+          burned.add(file.key)
+          SaveResult.Burned
+        } else SaveResult.Transferred
+      }
+      if (file.burn == row.burn) file else file.copy(burn = row.burn)
+    }
+    val next = current.copy(files = rows, results = results)
+    if (deleted.isEmpty()) {
+      state.value = next
+    } else {
+      sourceIds.values.removeAll(deleted)
+      state.publishSnapshot(scope, next, Instant.now())
+    }
+    if (burned.isEmpty()) return
+    scope.launch {
+      delay(removalDelayMillis)
+      if (link !== target) return@launch
+      sourceIds.values.removeAll(burned)
+      val removed = burned.mapNotNull(uploaded::remove)
+      state.update { gallery ->
+        gallery.copy(
+          files = gallery.files.filterNot { it.key in burned },
+          results = gallery.results - burned,
+          burned = gallery.burned + removed,
+        )
       }
     }
   }

@@ -2,12 +2,18 @@ package cc.snapcopy.app
 
 import cc.snapcopy.app.data.ReverseApi
 import cc.snapcopy.app.data.ReverseError
+import cc.snapcopy.app.data.TransferEvent
 import cc.snapcopy.app.data.TransferFile
 import cc.snapcopy.app.data.UploadFile
 import cc.snapcopy.app.data.transferLink
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
@@ -27,10 +33,11 @@ class ReverseCopyTest {
     private val firstUuid = "a0000000-0000-4000-8000-000000000002"
     private val secondUuid = "b0000000-0000-4000-8000-000000000003"
     private val token = "t".repeat(43)
+    private val reader = "r".repeat(43)
     private val url = "https://snapcopy.cc/send/$id#$token"
     private val window = "\"serverTime\":\"2020-01-01T00:00:00Z\",\"expiresAt\":\"2020-01-01T00:10:00Z\""
     private fun response(body: String, code: Int = 200) = MockResponse.Builder().code(code).body(body).build()
-    private fun status(readable: Boolean) = response("""{$window,"readable":$readable}""")
+    private fun status(readable: Boolean) = response("""{$window,"readable":$readable,"receiptToken":"$reader"}""")
 
     private fun withReadySender(
         vararg responses: MockResponse,
@@ -81,7 +88,7 @@ class ReverseCopyTest {
     @Test
     fun cancellingAnUploadKeepsAcknowledgedFilesAndLeavesTheRestSelected() = withReadySender(
         status(false),
-        response("""{"uuid":"$firstUuid"}"""),
+        response("""{"burn":false,"uuid":"$firstUuid"}"""),
     ) { server, sender, state ->
         assertTrue(sender.startPicker())
         sender.picked(listOf("a", "b", "c").associateWith { key ->
@@ -102,7 +109,115 @@ class ReverseCopyTest {
             assertNull(cancelled.notice)
             assertEquals(4, server.requestCount)
         } finally {
-            server.enqueue(response("""{"uuid":"$secondUuid"}"""))
+            server.enqueue(response("""{"burn":false,"uuid":"$secondUuid"}"""))
+        }
+    }
+
+    @Test
+    fun stagedAndUploadedBurnUseTheWriterAndPrivateReceiptsRetireOnlyConfirmedRows() = withReadySender(
+        status(false),
+        response("""{"uuid":"$firstUuid","burn":true}"""),
+        response("""{"uuid":"$secondUuid","burn":false}"""),
+        response("", 204),
+        response("", 409),
+    ) { server, sender, state ->
+        assertTrue(sender.startPicker())
+        sender.picked(listOf("a", "b").associateWith { key ->
+            { UploadFile(TransferFile(null, "$key.txt", 1, null, localKey = key)) { key.byteInputStream() } }
+        })
+        state.await { !it.locked }
+        sender.toggleBurn(null)
+        assertTrue(state.value.files.all { it.burn })
+        sender.toggleBurn("b")
+        sender.upload()
+        state.await { !it.locked }
+        repeat(2) { assertEquals("GET", server.takeRequest().method) }
+        assertEquals("1", server.takeRequest().headers["X-Snap-Copy-Burn"])
+        assertNull(server.takeRequest().headers["X-Snap-Copy-Burn"])
+        sender.toggleBurn("b")
+        state.await { it.send!!.changingBurn.isEmpty() }
+        val edit = server.takeRequest()
+        assertEquals("PUT", edit.method)
+        assertEquals("Bearer $token", edit.headers["Authorization"])
+        assertEquals("/api/v2/transfer/$id/burn", edit.target)
+        assertEquals(secondUuid, JSONObject(edit.body!!.utf8()).getJSONArray("fileUuids").getString(0))
+        sender.toggleBurn("b")
+        state.await { it.send!!.changingBurn.isEmpty() }
+        assertTrue(state.value.files.all { it.burn })
+        assertEquals("PUT", server.takeRequest().method)
+        val time = "2027-01-01T00:00:00Z"
+        val files = """[{"uuid":"$secondUuid","burn":false}]"""
+        val receipts = """[{"uuid":"$firstUuid","burned":true,"savedAt":"$time"},{"uuid":"$secondUuid","burned":false,"savedAt":"$time"}]"""
+        server.enqueue(response("""{"expiresAt":"$time","files":$files,"receipts":$receipts}"""))
+        coroutineScope {
+            val observer = launch {
+                sender.observeReceipts { _, grant ->
+                    assertEquals(reader, grant)
+                    flowOf(TransferEvent.SUBSCRIBED)
+                }
+            }
+            state.await { it.results["a"] == SaveResult.Burned }
+            val read = server.takeRequest()
+            assertEquals("/api/v2/transfer/$id/status", read.target)
+            assertEquals("Bearer $reader", read.headers["Authorization"])
+            assertEquals(SaveResult.Transferred, state.value.results["b"])
+            sender.toggleBurn("b")
+            val final = state.await { it.burned == setOf(firstUuid) }
+            assertEquals("b", final.files.single().key)
+            assertFalse(final.files.single().burn)
+            assertFalse(final.canBurn("b"))
+            observer.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun deletedUploadsDisappearEvenAfterTransferAndCanBePickedAgain() = withReadySender(
+        status(false),
+        response("""{"uuid":"$firstUuid","burn":false}"""),
+        response("""{"uuid":"$secondUuid","burn":false}"""),
+    ) { server, sender, state ->
+        val sources = listOf("a", "b", "c").associateWith { key ->
+            { UploadFile(TransferFile(null, "$key.txt", 1, null, localKey = key)) { key.byteInputStream() } }
+        }
+        assertTrue(sender.startPicker())
+        sender.picked(sources - "c")
+        state.await { !it.locked }
+        sender.upload()
+        state.await { !it.locked }
+        assertTrue(sender.startPicker())
+        sender.picked(sources)
+        state.await { !it.locked }
+        val time = "2099-01-01T00:00:00Z"
+        val receipt = """{"uuid":"$firstUuid","burned":false,"savedAt":"$time"}"""
+        val files = """[{"uuid":"$firstUuid","burn":false}]"""
+        server.enqueue(response("""{"expiresAt":"$time","files":$files,"receipts":[$receipt]}"""))
+        val updates = MutableSharedFlow<TransferEvent>()
+        coroutineScope {
+            val observer = launch { sender.observeReceipts { _, _ -> updates } }
+            try {
+                withTimeout(5000) { updates.subscriptionCount.first { it > 0 } }
+                updates.emit(TransferEvent.SUBSCRIBED)
+                val changed = state.await { "b" in it.deleted }
+                assertEquals(mapOf("a" to SaveResult.Transferred), changed.results)
+                assertFalse(changed.canBurn("b"))
+                assertEquals(setOf("c"), changed.selected)
+                // A normal receipt may persist after the actual file disappears.
+                server.enqueue(response("""{"expiresAt":"$time","files":[],"receipts":[$receipt]}"""))
+                updates.emit(TransferEvent.CHANGED)
+                val deleted = state.await { "a" in it.deleted }
+                assertEquals("c", deleted.files.single().key)
+                assertTrue(deleted.burned.isEmpty())
+                assertTrue(deleted.results.isEmpty())
+                assertTrue(sender.startPicker())
+                sender.picked(sources)
+                val added = state.await { !it.locked }
+                assertTrue(added.deleted.isEmpty())
+                assertEquals(setOf("a", "b", "c"), added.selected)
+                assertEquals(3, added.displayedFiles().size)
+                assertEquals(6, server.requestCount)
+            } finally {
+                observer.cancelAndJoin()
+            }
         }
     }
 
@@ -127,10 +242,10 @@ class ReverseCopyTest {
     @Test
     fun choosingAndTogglingOnlyStagesFilesAndRetryKeepsCompletedUploads() = withReadySender(
         status(false),
-        response("""{"uuid":"$firstUuid"}"""),
+        response("""{"burn":false,"uuid":"$firstUuid"}"""),
         response("""{"code":"FILE_TOO_LARGE"}""", 413),
         status(true),
-        response("""{"uuid":"$secondUuid"}"""),
+        response("""{"burn":false,"uuid":"$secondUuid"}"""),
     ) { server, sender, state ->
         assertTrue(state.value.send!!.deadline!! > Instant.now().plusSeconds(500))
         assertTrue(sender.startPicker())
@@ -170,7 +285,7 @@ class ReverseCopyTest {
 
     @Test
     fun addingDocumentsSkipsStagedProvidersAndRetriesOnlyUnavailableSelections() = withReadySender(
-        status(false), response("""{"uuid":"$firstUuid"}"""),
+        status(false), response("""{"burn":false,"uuid":"$firstUuid"}"""),
     ) { _, sender, state ->
         val reads = mutableListOf<String>()
         fun document(id: String): () -> UploadFile = {
@@ -211,10 +326,10 @@ class ReverseCopyTest {
     @Test
     fun failedAcknowledgementsRetryTheSameLocalRowUntilAValidUuidArrives() = withReadySender(
         status(false), response("""{"filename":"a.txt"}"""),
-        status(true), response("""{"uuid":"bad"}"""),
-        status(true), response("""{"uuid":"${firstUuid.uppercase()}"}"""),
+        status(true), response("""{"burn":false,"uuid":"bad"}"""),
+        status(true), response("""{"burn":false,"uuid":"${firstUuid.uppercase()}"}"""),
         status(true), MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build(),
-        status(true), response("""{"uuid":"$secondUuid","filename":"a.txt"}"""),
+        status(true), response("""{"burn":false,"uuid":"$secondUuid","filename":"a.txt"}"""),
     ) { server, sender, state ->
         assertTrue(sender.startPicker())
         val row = TransferFile(null, "a.txt", 1, null, localKey = "selection")
@@ -243,8 +358,8 @@ class ReverseCopyTest {
     fun failedUploadKeepsProgressIndeterminateForRemainingFiles() = withReadySender(
         status(false),
         response("", 413),
-        response("""{"uuid":"$secondUuid"}"""),
-        response("""{"uuid":"$firstUuid"}"""),
+        response("""{"burn":false,"uuid":"$secondUuid"}"""),
+        response("""{"burn":false,"uuid":"$firstUuid"}"""),
     ) { _, sender, state ->
         assertTrue(sender.startPicker())
         val starts = mutableListOf<BatchProgress>()

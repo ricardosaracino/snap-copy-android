@@ -11,7 +11,7 @@ Android handles Standard and Secure Copy uploads in the app. The [user guide](..
 3. [ReverseApi](../app/src/main/java/cc/snapcopy/app/data/ReverseApi.kt) checks access again before a batch. Secure Copy publishes the manifest before streaming encrypted files. A successful response must satisfy the [file UUID contract](file-uuids.md). Secure Copy also checks the encrypted name.
 4. Cancelling keeps completed uploads. A retry sends failed rows after any remaining selection. The link deadline ends the session. Reopen the private link after a process restart.
 
-The sender uses HTTPS. The [shared WebSockets proposal](websockets.md) covers future foreground subscriptions.
+Use the invitation writer for uploads and [burn settings](burn-after-download.md). The separate [receipt grant](transfer-receipts.md) authorizes private status reads and tickets for the foreground [shared WebSocket](websockets.md). The status snapshot identifies each uploaded file by UUID.
 
 ## Verification
 

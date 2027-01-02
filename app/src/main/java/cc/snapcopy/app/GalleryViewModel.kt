@@ -4,12 +4,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cc.snapcopy.app.data.CleanupAccess
 import cc.snapcopy.app.data.DeleteOrder
+import cc.snapcopy.app.data.DeliveryChanged
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.FolderAccess
 import cc.snapcopy.app.data.InvalidSecureData
 import cc.snapcopy.app.data.InvalidTransferException
 import cc.snapcopy.app.data.ReverseApi
+import cc.snapcopy.app.data.SaveOutcome
 import cc.snapcopy.app.data.SecureTransfers
+import cc.snapcopy.app.data.TransferEvent
 import cc.snapcopy.app.data.TransferFile
 import cc.snapcopy.app.data.TransferKeyMismatch
 import cc.snapcopy.app.data.TransferLink
@@ -21,10 +24,19 @@ import cc.snapcopy.app.data.isExpired
 import cc.snapcopy.app.data.transferKeyLengthError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -49,10 +61,10 @@ class GalleryViewModel(
   private var saving: TransferRequests? = null
   private var cleanupJob: Job? = null
   private var session: SecureTransfers? = null
+  private var pendingRefresh: Load? = null
   private var expiryJob: Job? = null
 
   private var deferredLink: TransferLink? = null
-  private var refreshAfterUnlock = false
   private var pickerFiles: List<TransferFile> = emptyList()
 
   val currentDestination
@@ -107,6 +119,7 @@ class GalleryViewModel(
   }
 
   private fun clearSession() {
+    pendingRefresh = null
     listing?.cancel()
     listing = null
     expiryJob?.cancel()
@@ -128,11 +141,36 @@ class GalleryViewModel(
     showKeyPrompt(current.id ?: return)
   }
 
+  private val GalleryState.liveTransfer: TransferLink?
+    get() {
+      if (id == null || galleryHidden || send != null || listRevision == 0) return null
+
+      return TransferLink(id, secure)
+    }
+
+  @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+  internal suspend fun observeTransfers(watch: (String, Boolean) -> Flow<TransferEvent>) {
+    try {
+      state.map { it.liveTransfer }
+        .distinctUntilChanged()
+        .flatMapLatest { link ->
+          if (link == null) emptyFlow()
+          else watch(link.id, link.secure).debounce(200).map { link }
+        }
+        .buffer(0)
+        .collect { link ->
+          if (link == mutable.value.liveTransfer) refresh(Load.LIVE)
+        }
+    } finally {
+      if (pendingRefresh == Load.LIVE) pendingRefresh = null
+    }
+  }
+
   fun onBackground(clearGallery: Boolean) {
     val current = mutable.value
     if (clearGallery) {
       deferredLink = null
-      refreshAfterUnlock = false
+      pendingRefresh = null
       sender.close()
       if (current.send != null) {
         mutable.value = GalleryState()
@@ -262,7 +300,7 @@ class GalleryViewModel(
 
     if (current.locked) {
       removeExpiredFiles()
-      refreshAfterUnlock = current.id != null
+      if (current.id != null) pendingRefresh = Load.REFRESH
     } else if (current.listError == null) {
       reload()
 
@@ -273,25 +311,45 @@ class GalleryViewModel(
     }
   }
 
+  private enum class Load {
+
+    INITIAL,
+    REFRESH,
+    LIVE,
+  }
+
   fun reload() {
     val current = mutable.value
     if (current.send != null) return sender.checkLink()
+    if (!current.locked) refresh(Load.REFRESH)
+  }
 
+  private fun refresh(kind: Load) {
+    val current = mutable.value
     val id = current.id ?: return
+    if (current.galleryHidden || current.send != null) return
 
-    if (current.locked || current.keyPrompt != null) {
+    if (current.locked || (listing != null && kind == Load.LIVE)) {
+      // A visible refresh takes precedence over any number of live invalidations.
+      if (pendingRefresh != Load.REFRESH) pendingRefresh = kind
       return
     }
 
-    val keepGallery = current.listError == null
-
-    if (keepGallery) {
-      removeExpiredFiles()
-    }
-
+    removeExpiredFiles()
     if (listing == null) {
-      load(TransferLink(id, current.secure), keepGallery = keepGallery)
+      val next = if (current.listError != null) Load.INITIAL else kind
+      load(TransferLink(id, current.secure), next)
+    } else if (!current.loading && !current.refreshing) {
+      // A pull during a silent request can use its result and show normal refresh feedback.
+      mutable.update { it.copy(refreshing = true, refreshError = null) }
     }
+  }
+
+  private fun drainRefresh() {
+    val next = pendingRefresh ?: return
+    if (listing != null || mutable.value.locked) return
+    pendingRefresh = null
+    refresh(next)
   }
 
   private fun List<TransferFile>.unexpired(time: Instant): List<TransferFile> =
@@ -305,17 +363,16 @@ class GalleryViewModel(
     }
   }
 
-  private fun load(link: TransferLink, keepGallery: Boolean = false) {
+  private fun load(link: TransferLink, kind: Load = Load.INITIAL) {
     val api = transfers(link.secure)
     val requests = TransferRequests()
     listing = requests
 
-    mutable.value =
-      if (keepGallery) {
-        mutable.value.copy(refreshing = true, refreshError = null)
-      } else {
-        GalleryState(id = link.id, secure = link.secure, loading = true)
-      }
+    mutable.value = when (kind) {
+      Load.INITIAL -> GalleryState(id = link.id, secure = link.secure, loading = true)
+      Load.REFRESH -> mutable.value.copy(refreshing = true, refreshError = null)
+      Load.LIVE -> mutable.value
+    }
 
     viewModelScope.launch {
       try {
@@ -325,9 +382,16 @@ class GalleryViewModel(
           val time = now()
           val current = mutable.value
 
-          mutable.value =
-            current.withFiles(files.unexpired(time))
-              .copy(loading = false, refreshing = false, listRevision = current.listRevision + 1)
+          val visible = files.unexpired(time).let { active ->
+            if (current.burned.isEmpty()) active else active.filterNot { it.key in current.burned }
+          }
+          val next = current.withFiles(visible).copy(
+            loading = false,
+            refreshing = false,
+            refreshError = null,
+            listRevision = current.listRevision + 1,
+          )
+          mutable.publishSnapshot(viewModelScope, next, time, files)
           scheduleExpiry()
         }
       } catch (cancelled: CancellationException) {
@@ -335,9 +399,25 @@ class GalleryViewModel(
       } catch (error: Exception) {
         if (listing === requests) {
           val reason = error.transferError()
+          if (error is TransferUnavailable) {
+            // A missing transfer invalidates all targets, without proving individual burns.
+            pendingRefresh = null
+            mutable.update {
+              it.withFiles(emptyList()).copy(
+                loading = false,
+                refreshing = false,
+                listError = reason,
+                refreshError = null,
+                listRevision = 0,
+                deleted = emptyMap(),
+              )
+            }
+            return@launch
+          }
+          if (kind == Load.LIVE && !mutable.value.refreshing) return@launch
 
           mutable.value =
-            if (keepGallery) {
+            if (kind != Load.INITIAL) {
               removeExpiredFiles()
               mutable.value.copy(loading = false, refreshing = false, refreshError = reason)
             } else {
@@ -347,6 +427,7 @@ class GalleryViewModel(
       } finally {
         if (listing === requests) {
           listing = null
+          drainRefresh()
         }
       }
     }
@@ -573,6 +654,13 @@ class GalleryViewModel(
     val targets = mutable.value.batchTargets(retryFailed)
     if (targets.isEmpty()) return
 
+    // An event refresh is deliberately silent. Freeze the reviewed targets for this batch.
+    if (listing != null) {
+      listing?.cancel()
+      listing = null
+      pendingRefresh = Load.REFRESH
+    }
+
     prepareFolder {
       val destination = folders.current
 
@@ -599,7 +687,11 @@ class GalleryViewModel(
     val id = requireNotNull(current.id)
     val api = transfers(current.secure)
 
-    val requests = TransferRequests()
+    val requests = TransferRequests { file ->
+      mutable.update {
+        it.copy(progress = it.progress?.copy(confirmingKey = file.key, burning = file.burn))
+      }
+    }
     saving = requests
 
     val completed = mutableMapOf<String, SaveResult>()
@@ -621,12 +713,29 @@ class GalleryViewModel(
         }
 
         val result = try {
-          api.save(id, file, destination, requests, tracker::progress)
+          when (api.save(id, file, destination, requests, tracker::progress)) {
+            SaveOutcome.BURNED -> mutable.update { state ->
+              state.withFiles(state.files.filterNot { it.key == file.key }).copy(
+                burned = state.burned + file.key,
+                progress = state.progress?.copy(burned = state.progress.burned + 1),
+              )
+            }
+
+            SaveOutcome.UNCONFIRMED -> {
+              mutable.update { it.copy(unconfirmed = it.unconfirmed + file.key) }
+              pendingRefresh = Load.REFRESH
+            }
+
+            SaveOutcome.SAVED -> Unit
+          }
           SaveResult.Saved
         } catch (cancelled: CancellationException) {
           throw cancelled
         } catch (error: Exception) {
           requests.checkActive()
+          if (error is DeliveryChanged || error is TransferUnavailable) {
+            pendingRefresh = Load.REFRESH
+          }
           SaveResult.Failed(error.message ?: "Couldn’t save this file.")
         }
 
@@ -634,7 +743,7 @@ class GalleryViewModel(
         completed[file.key] = result
         mutable.update {
           val progress = requireNotNull(it.progress)
-          it.copy(progress = progress.completed(result))
+          it.copy(progress = progress.completed(result).copy(confirmingKey = null, burning = false))
         }
       }
     } catch (_: CancellationException) {
@@ -690,9 +799,6 @@ class GalleryViewModel(
       )
     }
 
-    val shouldRefresh = refreshAfterUnlock
-    refreshAfterUnlock = false
-
     if (mutable.value.keyPrompt != null && session != null) {
       relock()
     }
@@ -701,7 +807,7 @@ class GalleryViewModel(
       openDeferredLink()
     } else {
       scheduleExpiry()
-      if (shouldRefresh) reload()
+      drainRefresh()
     }
   }
 

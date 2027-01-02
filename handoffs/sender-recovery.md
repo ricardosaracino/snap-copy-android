@@ -2,16 +2,8 @@
 
 [Project handoffs](README.md) · [Shared feature brief](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/handoffs/sender-recovery.md) · [HTTP contract](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/HTTP.md)
 
-## Goal
+## Archived
 
-A transfer UUID identifies the session. A random six-digit code restores read-only status for up to ten minutes, capped by transfer expiry. Rotate it on use without extending its lifetime. Five bad guesses disable recovery only. Never expose the code in a URL, QR, log or persistent client storage.
+Android sends through [Reverse Copy](reverse-copy.md). The invitation already grants temporary access to uploads and [private status](transfer-receipts.md). The six-digit code proposal is retired. Browser management links do not apply to QR senders.
 
-Secure Copy still requires the original key for local decryption. A code cannot restore write access, queued files, previews or keys. Keep the current writer independent of the status grant.
-
-## Next steps
-
-Start in `data/TransferApi.kt` and the sender view model. Restore only a private snapshot after explicit code entry. Keep credentials out of saved instance state, notifications and deep links. Test process death, rotation, an invalid Secure key and cancellation.
-
-## Verification
-
-Planned. The current baseline has no sender recovery flow. Run [RCV](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/TESTING.md#scenarios) against both Standard and Secure Copy before rollout.
+[Sender](../app/src/main/java/cc/snapcopy/app/Sender.kt) keeps credentials and selections in memory. After process exit, scan a still-active invitation again. Secure Copy requires a separate key. [ReverseCopyTest](../app/src/test/java/cc/snapcopy/app/ReverseCopyTest.kt) covers link validation and separate receipt access.

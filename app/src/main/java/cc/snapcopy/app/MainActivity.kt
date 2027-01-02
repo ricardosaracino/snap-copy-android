@@ -29,7 +29,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.luminance
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import cc.snapcopy.app.data.AndroidStorage
@@ -37,6 +41,8 @@ import cc.snapcopy.app.data.CleanupAccess
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.SecureApi
 import cc.snapcopy.app.data.StandardApi
+import cc.snapcopy.app.data.TransferEvent
+import cc.snapcopy.app.data.TransferEvents
 import cc.snapcopy.app.data.TransferLink
 import cc.snapcopy.app.data.downloadsPickerStart
 import cc.snapcopy.app.data.isUploadPath
@@ -52,6 +58,8 @@ import cc.snapcopy.app.ui.ThemeDialog
 import cc.snapcopy.app.ui.TransferKeyDialog
 import cc.snapcopy.app.ui.clearGalleryOnOpen
 import cc.snapcopy.app.ui.useSystemColors
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -91,6 +99,8 @@ class MainActivity : ComponentActivity() {
         handle(intent)
       }
     }
+
+    observeGalleryEvents(model)
 
     setContent {
       var systemColors by remember { mutableStateOf(useSystemColors) }
@@ -183,6 +193,7 @@ class MainActivity : ComponentActivity() {
             }
           },
           onUpload = model.sender::upload,
+          onBurn = model.sender::toggleBurn,
           onRelock = model::relock,
           onScan = {
             if (!scanOpen && !model.state.value.locked) {
@@ -329,6 +340,18 @@ class MainActivity : ComponentActivity() {
       model.open(link)
     } else if (sending) {
       model.incompleteLink()
+    }
+  }
+}
+
+internal fun LifecycleOwner.observeGalleryEvents(
+  model: GalleryViewModel,
+  watch: (String, Boolean) -> Flow<TransferEvent> = TransferEvents.shared::watch,
+) {
+  lifecycleScope.launch {
+    repeatOnLifecycle(Lifecycle.State.STARTED) {
+      launch { model.sender.observeReceipts() }
+      model.observeTransfers(watch)
     }
   }
 }

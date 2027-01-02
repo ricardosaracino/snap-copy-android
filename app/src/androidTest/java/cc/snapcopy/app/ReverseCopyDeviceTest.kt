@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -60,8 +61,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.IOException
-import java.time.LocalDate
-import java.time.ZoneId
+import java.time.Instant
 
 @RunWith(AndroidJUnit4::class)
 class ReverseCopyDeviceTest {
@@ -122,7 +122,7 @@ class ReverseCopyDeviceTest {
         val expiry = "2099-01-01T00:00:00Z"
         val keys = SecureKeys.create(id, "sample key".encodeToByteArray())
         val manifest = keys.manifest.json.toString()
-        fun entry() = JSONObject().put("uuid", uuid).put("filename", source.encryptedName)
+        fun entry() = JSONObject().put("burn", false).put("uuid", uuid).put("filename", source.encryptedName)
             .put("size", parts.first().size).put("expiresAt", expiry).put("thumbnailUrl", "/thumbnail/$id/$uuid")
 
         // Run the real multipart writer and authenticated readers without sending files off-device.
@@ -151,10 +151,17 @@ class ReverseCopyDeviceTest {
                 "/api/v2/secure/download/$id" -> """{"files":[${entry()}]}""".toResponseBody()
                 "/api/v2/secure/thumbnail/$id/$uuid" -> parts[1].toResponseBody()
                 "/api/v2/secure/download/$id/$uuid" -> parts[0].toResponseBody()
+                "/api/v2/secure/transfer/$id/claim/$uuid/confirm" -> {
+                    assertEquals("POST", request.method)
+                    assertEquals("c".repeat(43), request.header("X-Snap-Copy-Claim"))
+                    """{"burned":false}""".toResponseBody()
+                }
                 else -> throw IOException("Unexpected request")
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .header("Transfer-Expires-At", expiry).body(body).build()
+                .apply {
+                    if (path == "/api/v2/secure/download/$id/$uuid") header("X-Snap-Copy-Claim", "c".repeat(43))
+                }.header("Transfer-Expires-At", expiry).body(body).build()
         }.build()
 
         keys.use {
@@ -197,6 +204,7 @@ class ReverseCopyDeviceTest {
             List(4) { "/api/v2/secure/upload/$id" } + listOf(
                 "/api/v2/secure/manifest/$id", "/api/v2/secure/download/$id",
                 "/api/v2/secure/thumbnail/$id/$first", "/api/v2/secure/download/$id/$first",
+                "/api/v2/secure/transfer/$id/claim/$first/confirm",
                 "/api/v2/secure/download/$id", "/api/v2/secure/thumbnail/$id/$replacement",
             ),
             paths,
@@ -271,15 +279,53 @@ class ReverseCopyDeviceTest {
     }
 
     @Test
+    fun uploadSummaryStaysOnOneLineWhenABurnedTileDisappears() {
+        val burn = TransferFile(null, "Lake.jpg", 80, null, localKey = "lake", burn = true)
+        val kept = TransferFile(null, "Hill.jpg", 42, null, localKey = "hill")
+        val screen = mutableStateOf(GalleryState(
+            id = id, send = SendState(Instant.MAX), files = listOf(burn, kept),
+            results = mapOf(burn.key to SaveResult.Burned, kept.key to SaveResult.Transferred),
+        ))
+        compose.setContent {
+            SnapCopyTheme {
+                SnapCopyScreen(
+                    state = screen.value, onBack = {}, onToggle = {}, onDownload = {}, onOption = {},
+                    onScan = {}, onCancel = {}, onRetryList = {}, onFailure = {}, onDismissNotice = {},
+                )
+            }
+        }
+
+        fun checkSummary() {
+            compose.onNode(hasAnyAncestor(hasTestTag("gallery-header")) and hasText("2 sent · 2 transferred · 1 burned"))
+                .assertIsDisplayed().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { getLayout ->
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    assertTrue(getLayout(layouts))
+                    assertEquals(1, layouts.single().lineCount)
+                    assertFalse(layouts.single().isLineEllipsized(0))
+                }
+        }
+
+        compose.onNodeWithText("Burned").assertIsDisplayed()
+        compose.onNodeWithText("Burn").assertDoesNotExist()
+        compose.onNodeWithTag("burn-lake", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("burn-${kept.key}", useUnmergedTree = true).assertDoesNotExist()
+        checkSummary()
+        compose.runOnIdle {
+            screen.value = screen.value.withFiles(listOf(kept)).copy(burned = setOf("burned-uuid"))
+        }
+        compose.onNodeWithTag("tile-lake").assertDoesNotExist()
+        checkSummary()
+    }
+
+    @Test
     fun uploadReviewReusesGallerySelectionAndButtonsInEveryTheme() {
         val file = TransferFile(null, "Notes.txt", 32, null, localKey = "sample")
-        val deadline = LocalDate.now().atTime(16, 32, 51).atZone(ZoneId.systemDefault()).toInstant()
-        val message = "You can add files until 4:32:51\u202FPM."
         val screen = mutableStateOf(GalleryState(
-            id = id, files = listOf(file), send = SendState(deadline),
+            id = id, files = listOf(file), send = SendState(Instant.MAX),
         ))
         val theme = mutableStateOf(0)
         var uploads = 0
+        val edits = mutableListOf<String?>()
         compose.setContent {
             val config = Configuration(LocalConfiguration.current).apply {
                 uiMode = if (theme.value == 2) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
@@ -292,21 +338,26 @@ class ReverseCopyDeviceTest {
                         onDownload = { error("Unexpected download") }, onOption = {}, onScan = {},
                         onCancel = {}, onRetryList = {}, onFailure = {}, onDismissNotice = {},
                         onUpload = { uploads++ },
+                        onBurn = { edits.add(it) },
                     )
                 }
             }
         }
         val header = hasAnyAncestor(hasTestTag("gallery-header"))
         val heading = header and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
-        fun checkTitle(title: String) {
-            compose.onNode(heading and hasText(title)).assertIsDisplayed()
+        val cover = compose.onNodeWithTag("gallery-header")
+        val upload = compose.onNode(hasText("Upload") and hasClickAction())
+        val burnAll = compose.onNodeWithContentDescription("Burn all")
+        val title = compose.onNode(heading and hasText("Upload"))
+        fun checkTitle() {
+            title.assertIsDisplayed()
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { getLayout ->
                     val layouts = mutableListOf<TextLayoutResult>()
                     assertTrue(getLayout(layouts))
                     val layout = layouts.single()
                     val paragraph = layout.multiParagraph
                     assertFalse(
-                        "$title at ${layout.layoutInput.style.fontSize} needs ${paragraph.width} x " +
+                        "Upload at ${layout.layoutInput.style.fontSize} needs ${paragraph.width} x " +
                             "${paragraph.height} in ${layout.size} over ${layout.lineCount} lines",
                         layout.hasVisualOverflow
                     )
@@ -315,35 +366,71 @@ class ReverseCopyDeviceTest {
         for (palette in 0..2) {
             compose.runOnIdle { theme.value = palette }
             compose.onNodeWithText("Choose files").assertIsDisplayed()
-            checkTitle("Send with Standard Copy")
+            checkTitle()
             compose.onNode(header and hasText("1 file · 0 selected")).assertIsDisplayed()
-            compose.onNode(header and hasText(message)).assertIsDisplayed()
+            val bounds = cover.fetchSemanticsNode().boundsInRoot
+            assertEquals(bounds.center.x, title.fetchSemanticsNode().boundsInRoot.center.x, 1f)
+            val grid = compose.onNodeWithTag("gallery").fetchSemanticsNode().boundsInRoot
+            assertEquals(bounds.bottom, grid.top, 1f)
+            val flame = burnAll.assertIsEnabled().fetchSemanticsNode().boundsInRoot
+            val scan = compose.onNodeWithText("Scan").fetchSemanticsNode().boundsInRoot
+            val send = upload.fetchSemanticsNode().boundsInRoot
+            assertEquals(scan.size, flame.size)
+            assertEquals(scan.right, flame.left, 1f)
+            assertEquals(flame.right, send.left, 1f)
+            assertEquals(scan.center.y, flame.center.y, 1f)
+            compose.onNodeWithText("Burn").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Lock").assertDoesNotExist()
+            compose.onNodeWithText("You can add files until", substring = true).assertDoesNotExist()
+            compose.onNodeWithText("Burn all").assertDoesNotExist()
             compose.onNodeWithText("Tap a file", substring = true).assertDoesNotExist()
             compose.onNodeWithText("Download").assertDoesNotExist()
-            compose.onNodeWithText("Upload").assertIsNotEnabled()
+            upload.assertIsNotEnabled()
+        }
+        compose.onNodeWithContentDescription("Options").performClick()
+        compose.onNodeWithText("Theme").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(edits.isEmpty()) }
+        burnAll.performClick()
+        compose.runOnIdle { screen.value = screen.value.copy(files = listOf(file.copy(burn = true))) }
+        compose.onNodeWithContentDescription("Turn off burn for all").assertIsEnabled()
+        val marker = compose.onNodeWithTag("marker-sample", useUnmergedTree = true).fetchSemanticsNode()
+        val flame = compose.onNodeWithTag("burn-sample")
+        assertTrue(marker.boundsInRoot.right < flame.fetchSemanticsNode().boundsInRoot.left)
+        flame.performClick()
+        compose.runOnIdle {
+            assertEquals(listOf(null, file.key), edits)
+            screen.value = screen.value.copy(files = listOf(file))
         }
         compose.onNodeWithTag("tile-sample").performClick()
         compose.runOnIdle { assertEquals(0, uploads) }
-        compose.onNodeWithText("Upload").assertIsEnabled().performClick()
+        upload.assertIsEnabled().performClick()
         compose.runOnIdle {
             assertEquals(1, uploads)
             screen.value = screen.value.copy(selected = emptySet(), results = mapOf(file.key to SaveResult.Sent))
         }
-        compose.onNodeWithText("Sent").assertIsDisplayed()
-        val cover = compose.onNodeWithTag("gallery-header")
+        compose.onNodeWithText("Uploaded").assertIsDisplayed()
         val height = cover.fetchSemanticsNode().boundsInRoot.height
         cover.performTouchInput { swipeUp() }
         val bounds = cover.fetchSemanticsNode().boundsInRoot
         assertTrue(bounds.height < height)
-        checkTitle("Send with Standard Copy")
-        compose.onNode(header and hasText("1 file sent · 0 failed · 0 ignored")).assertIsDisplayed()
-        val line = compose.onNodeWithText(message).assertIsDisplayed().fetchSemanticsNode()
-        assertTrue(line.boundsInRoot.bottom <= bounds.bottom)
-        compose.onNodeWithText("Upload").assertIsNotEnabled()
-        compose.runOnIdle { screen.value = screen.value.copy(secure = true, results = emptyMap()) }
-        checkTitle("Send with Secure Copy")
+        checkTitle()
+        compose.onNode(header and hasText("1 sent")).assertIsDisplayed()
+        val options = compose.onNodeWithContentDescription("Options")
+        assertTrue(title.fetchSemanticsNode().boundsInRoot.right <= options.fetchSemanticsNode().boundsInRoot.left)
+        upload.assertIsNotEnabled()
+        compose.runOnIdle { screen.value = screen.value.copy(refreshing = true) }
+        compose.onNodeWithText("Burn").assertDoesNotExist()
+        flame.assertDoesNotExist()
+        compose.runOnIdle {
+            screen.value = screen.value.copy(secure = true, refreshing = false, results = emptyMap())
+        }
+        burnAll.assertIsEnabled()
+        checkTitle()
+        val lock = compose.onNodeWithContentDescription("Lock").assertIsDisplayed()
+        assertTrue(title.fetchSemanticsNode().boundsInRoot.right <= lock.fetchSemanticsNode().boundsInRoot.left)
+        assertEquals(lock.fetchSemanticsNode().boundsInRoot.right, options.fetchSemanticsNode().boundsInRoot.left, 1f)
         compose.onNode(header and hasText("1 file · 0 selected")).assertIsDisplayed()
         cover.performTouchInput { swipeUp() }
-        checkTitle("Send with Secure Copy")
+        checkTitle()
     }
 }

@@ -2,29 +2,16 @@
 
 [Project handoffs](README.md) · [Shared feature brief](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/handoffs/transfer-receipts.md) · [HTTP contract](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/HTTP.md)
 
-Report a confirmed local save for the exact file revision.
+## Both transfer directions
 
-Requires revision-bound delivery claims and private sender status.
+[TransferApi](../app/src/main/java/cc/snapcopy/app/data/TransferApi.kt) claims each original on GET. It verifies the bytes, decrypts Secure Copy locally and waits for destination publication before confirming. Failure or cancellation releases the claim. A lost acknowledgement leaves the local save intact.
 
-Related handoffs — [Shared WebSockets](websockets.md)
+[ReverseApi](../app/src/main/java/cc/snapcopy/app/data/ReverseApi.kt) checks the invitation and uses a separate receipt token for private status. [Sender](../app/src/main/java/cc/snapcopy/app/Sender.kt) reconciles its own uploaded UUIDs after subscription, reconnect, changes and later batches. It keeps watching transferred files while the invitation is active. A missing upload is removed from the queue after a successful status check. A confirmed burn shows **Burned** and stays in the totals. Other removals show **Deleted**. Neither action removes the original on the phone.
 
-## Delivery requirements
+A receipt records a client confirmation. Browser dispatch can precede a disk save.
 
-Deliver receipts together with [burn after download](burn-after-download.md) and [sender recovery](sender-recovery.md). Inform recipients before saving. Count each file UUID once after a complete original response and a client report of successful verification, write and close. Never count a preview, browser dispatch, cancellation or failed save. A receipt cannot prove identity or viewing.
+## Verification
 
-Show **Transferred** and a transferred count on the sender. Keep the status grant separate from write access. Use `receipt.changed` for private snapshot refresh and `transfer.changed` for listing refresh. Reconcile on reconnect. Keep only the file UUID, time and burn result after consumption, until transfer expiry.
-
-## Integration points
-
-Integrate claims into `data/TransferApi.kt`, `data/AndroidStorage.kt` and `GalleryViewModel.kt`. Respect both MediaStore and user-selected destination providers.
-
-## Implementation
-
-1. Distinguish network completion from successful decryption, output close and destination publication. Only confirm after the destination reports success. Leave the existing Saved badge about the local outcome.
-2. Retry a lost confirmation with the same key. Show pending confirmation separately from download failure. Do not re-save a file to retry its receipt. Stop reporting after the deadline.
-
-## Acceptance
-
-Test provider close failure, denied access, cancellation, duplicate naming, a bad final encrypted record and a lost acknowledgement.
+[DeliveryTest](../app/src/test/java/cc/snapcopy/app/DeliveryTest.kt) and [ReverseCopyTest](../app/src/test/java/cc/snapcopy/app/ReverseCopyTest.kt) passed for confirmation, stale settings, private grants, confirmed burns and deletions before and after a receipt. Test a live transfer between a phone and desktop before release.
 
 **Cross-client check [TR](https://github.com/ricardosaracino/snap-copy-proposal/blob/main/TESTING.md#scenarios)** — Distinguish save success, download-manager dispatch, failed decryption, interrupted write and duplicate confirmation. Only one verified client acknowledgement counts.

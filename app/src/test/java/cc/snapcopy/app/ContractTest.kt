@@ -1,5 +1,6 @@
 package cc.snapcopy.app
 
+import androidx.compose.ui.unit.dp
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.FileNames
 import cc.snapcopy.app.data.InvalidTransferException
@@ -11,6 +12,7 @@ import cc.snapcopy.app.data.outputFilename
 import cc.snapcopy.app.data.transferLink
 import cc.snapcopy.app.ui.Tile
 import cc.snapcopy.app.ui.coverFile
+import cc.snapcopy.app.ui.expandedCoverHeight
 import cc.snapcopy.app.ui.mosaic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -43,6 +45,12 @@ class ContractTest {
     private val uuid = "cadb6aad-c0f3-4d9c-90f1-9f34c107a217"
     private val replacement = "cadb6aad-c0f3-4d9c-90f1-9f34c107a218"
 
+    private val claim = "c".repeat(43)
+    private fun originalResponse() = MockResponse.Builder().addHeader("X-Snap-Copy-Claim", claim)
+    private fun MockWebServer.confirmation() {
+        enqueue(MockResponse.Builder().body("""{"burned":false}""").build())
+    }
+
     @Test
     fun cancelInterruptsABlockedOriginalRead() = runBlocking {
         MockWebServer().use { server ->
@@ -57,7 +65,8 @@ class ContractTest {
                     sink.writeByte(8)
                 }
             }
-            server.enqueue(MockResponse.Builder().body(body).build())
+            server.enqueue(originalResponse().body(body).build())
+            server.enqueue(MockResponse.Builder().code(204).build())
             server.start()
             val requests = TransferRequests()
             val api = StandardApi(
@@ -152,6 +161,13 @@ class ContractTest {
     }
 
     @Test
+    fun expandedCoverFitsShortAndTallScreensAndRespectsTheCollapsedHeader() {
+        assertEquals(224.dp, expandedCoverHeight(360.dp, 640.dp, 88.dp))
+        assertEquals(300.dp, expandedCoverHeight(400.dp, 900.dp, 88.dp))
+        assertEquals(96.dp, expandedCoverHeight(640.dp, 240.dp, 96.dp))
+    }
+
+    @Test
     fun mosaicAndCoverFollowApiOrder() {
         val doc = TransferFile("doc", "notes.txt", 248, null)
         val files = listOf(doc) + listOf("a", "b", "wide", "wider", "last").map {
@@ -192,14 +208,14 @@ class ContractTest {
                 { _, _, _, _, _, _ -> fail("Listing must not write files") },
                 server.url("/api/v2/")
             )
-            val entry = """{"uuid":"$uuid","filename":"a.jpg"}"""
+            val entry = """{"burn":false,"uuid":"$uuid","filename":"a.jpg","size":1,"expiresAt":"2099-01-01T00:00:00Z"}"""
             for (entries in listOf(
-                "$entry,$entry", """{"uuid":".."}""", """{"uuid":" "}""",
-                """{"uuid":null}""", """{"uuid":1}""", """{"filename":"a.jpg"}""", "{}",
-                """{"uuid":"${uuid.uppercase()}"}""", """{"uuid":"1-2-3-4-5"}""",
-                """{"uuid":"$uuid/other"}""", """{"uuid":"${uuid.replace("-4d9c", "-1d9c")}"}""",
-                """{"uuid":"${uuid.replace("-90f1", "-30f1")}"}""",
-                """$entry,{"uuid":"$uuid","filename":"different.jpg"}""",
+                "$entry,$entry", """{"burn":false,"uuid":".."}""", """{"burn":false,"uuid":" "}""",
+                """{"burn":false,"uuid":null}""", """{"burn":false,"uuid":1}""", """{"filename":"a.jpg"}""", "{}",
+                """{"burn":false,"uuid":"${uuid.uppercase()}"}""", """{"burn":false,"uuid":"1-2-3-4-5"}""",
+                """{"burn":false,"uuid":"$uuid/other"}""", """{"burn":false,"uuid":"${uuid.replace("-4d9c", "-1d9c")}"}""",
+                """{"burn":false,"uuid":"${uuid.replace("-90f1", "-30f1")}"}""",
+                """$entry,{"burn":false,"uuid":"$uuid","filename":"different.jpg"}""",
             )) {
                 server.enqueue(MockResponse.Builder().body("""{"files":[$entries]}""").build())
                 val error = runCatching { api.list(transfer, TransferRequests()) }.exceptionOrNull()
@@ -212,7 +228,7 @@ class ContractTest {
                 "/thumbnail/large/$replacement/$uuid", "/thumbnail/large/$transfer/a.jpg",
                 "${server.url("/")}api/v2$preview?untrusted=1",
             )) {
-                val remote = """{"uuid":"$uuid","thumbnailLargeUrl":"$path"}"""
+                val remote = """{"burn":false,"uuid":"$uuid","thumbnailLargeUrl":"$path","size":1,"expiresAt":"2099-01-01T00:00:00Z"}"""
                 server.enqueue(MockResponse.Builder().body("""{"files":[$remote]}""").build())
                 val file = api.list(transfer, TransferRequests()).single()
                 assertNull(path, file.thumbnailUrl)
@@ -226,8 +242,10 @@ class ContractTest {
         MockWebServer().use { server ->
             server.enqueue(MockResponse.Builder().code(206).body("abc").build())
             server.enqueue(MockResponse.Builder().code(204).build())
-            server.enqueue(MockResponse.Builder().body("ab").build())
-            server.enqueue(MockResponse.Builder().chunkedBody("abc", 2).build())
+            server.enqueue(originalResponse().body("ab").build())
+            server.enqueue(MockResponse.Builder().code(204).build())
+            server.enqueue(originalResponse().chunkedBody("abc", 2).build())
+            server.confirmation()
             server.start()
             val writes = mutableListOf<Long?>()
             val api = StandardApi({ _, _, input, length, _, _ ->
@@ -250,7 +268,8 @@ class ContractTest {
     @Test
     fun expiryWhileWaitingForHeadersStopsBeforeCreatingAnOutput() = runBlocking {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse.Builder().body("abc").build())
+            server.enqueue(originalResponse().body("abc").build())
+            server.enqueue(MockResponse.Builder().code(204).build())
             server.start()
             val deadline = Instant.parse("2026-12-15T12:00:00Z")
             val api = StandardApi(
@@ -265,7 +284,9 @@ class ContractTest {
                 }.exceptionOrNull()
                 assertTrue(error is TransferUnavailable)
             }
-            assertEquals(1, server.requestCount)
+            assertEquals(2, server.requestCount)
+            assertEquals("GET", server.takeRequest().method)
+            assertEquals("DELETE", server.takeRequest().method)
         }
     }
 
@@ -321,19 +342,20 @@ class ContractTest {
             val expiry = "2099-12-15T10:15:00.456Z"
             val listing = """
                 {"files":[
-                    {"uuid":"$uuid","filename":"file","size":3,"expiresAt":"$expiry",
+                    {"burn":false,"uuid":"$uuid","filename":"file","size":3,"expiresAt":"$expiry",
                         "thumbnailLargeUrl":"/api/v2/thumbnail/large/$transfer/$uuid"},
-                    {"uuid":"$replacement","filename":"file","thumbnailUrl":"/thumbnail/$transfer/$replacement"}
+                    {"burn":false,"uuid":"$replacement","filename":"file","size":3,"expiresAt":"$expiry","thumbnailUrl":"/thumbnail/$transfer/$replacement"}
                 ]}
             """.trimIndent()
             val original = byteArrayOf(0, 12, -1)
             server.enqueue(MockResponse.Builder().body(listing).build())
             server.enqueue(
-                MockResponse.Builder()
+                originalResponse()
                     .addHeader("Content-Disposition", "attachment; filename*=UTF-8''r%C3%A9sum%C3%A9")
                     .body(Buffer().write(original))
                     .build(),
             )
+            server.confirmation()
             server.enqueue(MockResponse.Builder().code(404).build())
             server.start()
             val base = server.url("/api/v2/")
@@ -351,15 +373,19 @@ class ContractTest {
             assertEquals("${base}thumbnail/large/$transfer/$uuid", item.thumbnailUrl)
             assertEquals("${base}thumbnail/$transfer/$replacement", other.thumbnailUrl)
             assertEquals(Instant.parse(expiry), item.expiresAt)
-            assertNull(other.expiresAt)
+            assertEquals(Instant.parse(expiry), other.expiresAt)
             api.save(transfer, item, Destination.Downloads, requests) {}
             val stale = runCatching {
                 api.save(transfer, other, Destination.Downloads, requests) {}
             }.exceptionOrNull()
             assertTrue(stale is TransferUnavailable)
-            assertEquals(3, server.requestCount)
+            assertEquals(4, server.requestCount)
             assertEquals("/api/v2/download/$transfer", server.takeRequest().target)
             assertEquals("/api/v2/download/$transfer/$uuid", server.takeRequest().target)
+            val confirmed = server.takeRequest()
+            assertEquals("POST", confirmed.method)
+            assertEquals("/api/v2/transfer/$transfer/claim/$uuid/confirm", confirmed.target)
+            assertEquals(claim, confirmed.headers["X-Snap-Copy-Claim"])
             assertEquals("/api/v2/download/$transfer/$replacement", server.takeRequest().target)
         }
     }

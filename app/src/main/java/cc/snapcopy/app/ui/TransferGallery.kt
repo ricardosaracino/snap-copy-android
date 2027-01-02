@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -32,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,6 +47,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -63,13 +63,13 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -97,8 +97,9 @@ import kotlinx.coroutines.CancellationException
 
 private val collapsedInset = HeaderButtonInset + HeaderButtonSize + 8.dp
 private val collapsedPadding = 9.dp
-
-internal data class UploadHeader(val title: String, val deadline: String)
+private val tileInset = 8.dp
+private val markerSize = 24.dp
+private val burnButtonSize = markerSize + tileInset * 2
 
 @Composable
 private fun coverTitleStyle(collapse: Float) = LocalTextStyle.current.copy(
@@ -114,14 +115,17 @@ internal fun TransferGallery(
   onToggle: (String) -> Unit,
   onFailure: (String) -> Unit,
   onRefresh: () -> Unit,
-  upload: UploadHeader?,
+  scanBusy: Boolean,
+  onBurn: (String?) -> Unit = {},
 ) {
   // Capture only the fields the grid uses so progress updates can skip its content.
-  val files = state.files
+  val files = remember(state.files, state.deleted) { state.displayedFiles() }
   val selected = state.selected
-  val results = state.results
   val locked = state.locked
   val refreshing = state.refreshing
+  val uploading = state.send != null
+  val title = if (uploading) "Upload" else "Download"
+  val endInset = if (state.secure) collapsedInset + HeaderButtonSize else collapsedInset
   val listRevision = state.listRevision
   val refreshState = rememberPullToRefreshState()
   val gridState = rememberLazyGridState()
@@ -167,23 +171,21 @@ internal fun TransferGallery(
     val safeTop = safe.calculateTopPadding()
     val safeBottom = safe.calculateBottomPadding()
 
-    val compact = safeTop + if (upload == null) {
+    val compact = safeTop + if (!uploading && !state.secure) {
       64.dp
     } else {
-      // The full mode and deadline can each wrap between Back and Options.
+      // Allow the mode to wrap between Back and the actions on the right.
       val measurer = rememberTextMeasurer()
       val titleStyle = coverTitleStyle(1f)
       val direction = LocalLayoutDirection.current
       val sides = safe.calculateLeftPadding(direction) + safe.calculateRightPadding(direction)
       val bodyStyle = MaterialTheme.typography.bodyMedium
       with(density) {
-        val space = (width - sides - collapsedInset * 2).roundToPx()
+        val space = (width - sides - collapsedInset - endInset).roundToPx()
         val bounds = Constraints(maxWidth = space.coerceAtLeast(1))
-        val title = measurer.measure(upload.title, titleStyle, constraints = bounds)
+        val heading = measurer.measure(title, titleStyle, constraints = bounds)
         val summary = measurer.measure(counts, bodyStyle, maxLines = 1)
-        val deadline = measurer.measure(upload.deadline, bodyStyle, constraints = bounds)
-        (title.size.height + summary.size.height + deadline.size.height).toDp() +
-          collapsedPadding * 2
+        (heading.size.height + summary.size.height).toDp() + collapsedPadding * 2
       }
     }
 
@@ -257,11 +259,22 @@ internal fun TransferGallery(
           ),
         file = cover,
         sharedPreview = coverPreview,
-        counts = counts,
-        upload = upload,
+        title = title,
+        counts = counts.takeIf { uploading || cover != null || state.burned.isNotEmpty() },
+        endInset = endInset,
         collapseFraction = { collapse },
         onAspect = onAspect,
       )
+
+      if (state.unconfirmed.isNotEmpty()) {
+        Text(
+          "${state.unconfirmed.size} saved. Transfer confirmation unavailable.",
+          Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurface,
+          textAlign = TextAlign.Center,
+        )
+      }
 
       val scrollbar = gridState.scrollIndicatorState?.let { indicator ->
         Modifier.nonInteractiveScrollbar(
@@ -289,8 +302,10 @@ internal fun TransferGallery(
         if (tiles.isEmpty()) {
           item(key = 0, contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
             Text(
-              if (upload != null) {
+              if (uploading) {
                 "Choose files to review them before uploading."
+              } else if (state.burned.isNotEmpty()) {
+                "No files left in this share. Your saved copies are still on this device."
               } else {
                 "This transfer is empty. Its files may have expired or been removed."
               },
@@ -316,12 +331,14 @@ internal fun TransferGallery(
             file.hasPreview(aspects),
             Modifier.height(height),
             file.key in selected,
-            results[file.key],
+            state.status(file.key),
             locked,
             onAspect,
             onToggle,
             onFailure,
             sharedPreview = if (file == cover) coverPreview else null,
+            showBurnMarker = !uploading && file.burn && file.key !in state.deleted,
+            onBurn = if (!scanBusy && state.canBurn(file.key)) onBurn else null,
           )
         }
       }
@@ -417,7 +434,7 @@ private fun Preview(
 }
 
 internal fun expandedCoverHeight(width: Dp, availableHeight: Dp, minHeight: Dp): Dp =
-  minOf(width * .76f, availableHeight * .54f).coerceAtLeast(minHeight)
+  minOf(width * .75f, availableHeight * .35f).coerceAtLeast(minHeight)
 
 @Composable
 internal fun TransferCover(
@@ -425,8 +442,9 @@ internal fun TransferCover(
   safeTop: Dp,
   modifier: Modifier = Modifier,
   file: TransferFile? = null,
+  title: String? = null,
   counts: String? = null,
-  upload: UploadHeader? = null,
+  endInset: Dp = collapsedInset,
   collapsedHeight: Dp = height,
   collapseFraction: () -> Float = { 0f },
   sharedPreview: State<ByteArray?>? = null,
@@ -434,6 +452,7 @@ internal fun TransferCover(
 ) {
   // Read scroll state here so dragging the header doesn't recompose the grid.
   val collapse = collapseFraction()
+  var captionHeight by remember { mutableIntStateOf(0) }
   Box(
     modifier
       .fillMaxWidth()
@@ -447,6 +466,7 @@ internal fun TransferCover(
           file,
           Modifier
             .fillMaxSize()
+            .frostedCover { captionHeight }
             .testTag("cover-${file.key}"),
           onAspect,
           sharedPreview,
@@ -455,59 +475,88 @@ internal fun TransferCover(
     } else {
       Image(
         painterResource(R.drawable.social_preview),
-        contentDescription = if (counts == null) "Snap Copy" else null,
+        contentDescription = if (title == null) "Snap Copy" else null,
         contentScale = ContentScale.Fit,
         modifier =
           Modifier
             .fillMaxSize()
-            .padding(top = safeTop, bottom = if (counts == null) 0.dp else 56.dp)
+            .padding(top = safeTop, bottom = if (title == null) 0.dp else 56.dp)
             .alpha(1f - collapse)
             .testTag("brand-cover"),
       )
     }
 
-    val shade = remember {
+    val shade = remember(file == null) {
       Brush.verticalGradient(
         0f to Color.Black.copy(alpha = .2f),
         .52f to Color.Transparent,
-        1f to Color.Black.copy(alpha = .90f),
+        1f to if (file == null) Color.Black.copy(alpha = .90f) else Color.Transparent,
       )
     }
     Box(Modifier.fillMaxSize().background(shade))
 
-    if (counts != null) {
+    if (title != null) {
       Column(
         Modifier
-          .align(Alignment.BottomStart)
+          .align(Alignment.BottomCenter)
+          .onSizeChanged { captionHeight = it.height }
           .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
           .padding(
             start = lerp(18.dp, collapsedInset, collapse),
-            end = lerp(HeaderButtonInset, collapsedInset, collapse),
+            end = lerp(18.dp, endInset, collapse),
             bottom = lerp(14.dp, collapsedPadding, collapse),
           ),
+        horizontalAlignment = Alignment.CenterHorizontally,
       ) {
         Text(
-          upload?.title ?: "Snap Copy",
+          title,
           Modifier.fillMaxWidth().semantics { heading() },
           color = Color.White,
           style = coverTitleStyle(collapse),
-          maxLines = if (upload == null) 1 else Int.MAX_VALUE,
+          textAlign = TextAlign.Center,
         )
 
-        if (file != null || upload != null) {
+        if (counts != null) {
           Text(
             counts,
+            Modifier.fillMaxWidth(),
             color = Color.White,
             style = MaterialTheme.typography.bodyMedium,
-            maxLines = if (collapse == 1f) 1 else Int.MAX_VALUE,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
         }
-        if (upload != null) {
-          Text(upload.deadline, color = Color.White, style = MaterialTheme.typography.bodyMedium)
-        }
       }
     }
+  }
+}
+
+private enum class FileStatus(val label: String, val color: Color) {
+
+  Failed("Failed", AlertBadgeColor),
+  Deleted("Deleted", AlertBadgeColor),
+  Burned("Burned", AlertBadgeColor),
+  Pending("Pending", BurnOrange),
+  Burning("Burning", BurnOrange),
+  Uploaded("Uploaded", SuccessBadgeColor),
+  Saved("Saved", SuccessBadgeColor),
+  Transferred("Transferred", SuccessBadgeColor),
+}
+
+private fun GalleryState.status(key: String): FileStatus? {
+  if (key in deleted) return FileStatus.Deleted
+  if (progress?.confirmingKey == key) {
+    return if (progress.burning) FileStatus.Burning else FileStatus.Pending
+  }
+  if (key in unconfirmed || send?.changingBurn?.contains(key) == true) return FileStatus.Pending
+  return when (results[key]) {
+    SaveResult.Saved -> FileStatus.Saved
+    SaveResult.Sent -> FileStatus.Uploaded
+    SaveResult.Transferred -> FileStatus.Transferred
+    SaveResult.Burned -> FileStatus.Burned
+    is SaveResult.Failed -> FileStatus.Failed
+    null -> null
   }
 }
 
@@ -517,112 +566,146 @@ private fun FileTile(
   hasPreview: Boolean,
   modifier: Modifier,
   selected: Boolean,
-  result: SaveResult?,
+  status: FileStatus?,
   locked: Boolean,
   onAspect: (TransferFile, Float) -> Unit,
   onToggle: (String) -> Unit,
   onFailure: (String) -> Unit,
   sharedPreview: State<ByteArray?>?,
+  showBurnMarker: Boolean,
+  onBurn: ((String) -> Unit)?,
 ) {
   val key = file.key
 
   val action =
-    when (result) {
+    when (status) {
       null ->
         Modifier.toggleable(value = selected, enabled = !locked, role = Role.Checkbox) {
           onToggle(key)
         }
 
-      is SaveResult.Failed ->
+      FileStatus.Failed ->
         Modifier.clickable(enabled = !locked, onClickLabel = "Show failure reason") {
           onFailure(key)
         }
 
-      SaveResult.Saved, SaveResult.Sent -> Modifier
+      else -> Modifier
     }
 
-  val description = when (result) {
-    SaveResult.Saved -> "Saved"
-    SaveResult.Sent -> "Sent"
-    is SaveResult.Failed -> "Failed"
-    null -> if (selected) "Selected" else "Not selected"
-  }
+  val description = status?.label ?: if (selected) "Selected" else "Not selected"
+  val marked = showBurnMarker || (onBurn != null && file.burn)
 
-  Box(
-    modifier
+  ControlBackdrop(
+    modifier = modifier
       .fillMaxWidth()
       .background(MaterialTheme.colorScheme.surfaceContainerHigh)
       .then(action)
       .semantics(mergeDescendants = true) {
         contentDescription = file.filename
 
-        stateDescription = description
+        stateDescription = if (marked) "$description. Burn after saving" else description
       }
       .testTag("tile-$key"),
-  ) {
-    if (hasPreview) {
-      key(file) {
-        Preview(file, Modifier.fillMaxSize(), onAspect, sharedPreview)
+    background = {
+      if (hasPreview) {
+        key(file) {
+          Preview(file, Modifier.fillMaxSize(), onAspect, sharedPreview)
+        }
+      } else {
+        Icon(
+          painterResource(R.drawable.ic_file),
+          null,
+          Modifier
+            .align(Alignment.Center)
+            .size(48.dp),
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
-    } else {
-      Icon(
-        painterResource(R.drawable.ic_file),
-        null,
-        Modifier
-          .align(Alignment.Center)
-          .size(48.dp),
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+    },
+  ) {
+    val burn = Modifier.align(Alignment.TopEnd).testTag("burn-$key")
+    if (onBurn != null) {
+      IconToggleButton(
+        checked = file.burn,
+        onCheckedChange = { onBurn(key) },
+        modifier = burn.size(burnButtonSize),
+      ) {
+        BurnIcon(
+          active = file.burn,
+          description = "Burn after download ${file.filename}",
+        )
+      }
+    } else if (marked) {
+      // The tile already announces burn after saving to screen readers.
+      BurnIcon(modifier = burn.padding(tileInset))
     }
-
-    val shade = remember {
-      Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f)))
-    }
-    Box(
-      Modifier
-        .fillMaxWidth()
-        .height(46.dp)
-        .align(Alignment.BottomCenter)
-        .background(shade),
+    Marker(
+      status,
+      selected,
+      Modifier.align(Alignment.TopStart)
+        .padding(
+          start = tileInset,
+          top = tileInset,
+          end = if (onBurn != null || marked) burnButtonSize else tileInset,
+        )
+        .testTag("marker-$key"),
     )
-
-    Text(
-      file.filename,
-      modifier =
-        Modifier
-          .align(Alignment.BottomStart)
-          .padding(horizontal = 10.dp, vertical = 7.dp)
-          .clearAndSetSemantics {},
-      color = Color.White,
-      style = MaterialTheme.typography.bodySmall,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-    )
-
-    Marker(result, selected, description, Modifier.align(Alignment.TopEnd).padding(8.dp))
   }
 }
 
 @Composable
+private fun StatusBadge(status: FileStatus, modifier: Modifier) {
+  Text(
+    status.label,
+    modifier
+      .background(BadgeBackground, CircleShape)
+      .padding(horizontal = tileInset, vertical = 4.dp),
+    color = status.color,
+    style = MaterialTheme.typography.bodySmall,
+    fontWeight = FontWeight.SemiBold,
+    maxLines = 1,
+    overflow = TextOverflow.Ellipsis,
+  )
+}
+
+@Composable
+private fun BurnIcon(
+  modifier: Modifier = Modifier,
+  active: Boolean = true,
+  description: String? = null,
+) {
+  Icon(
+    painterResource(R.drawable.ic_burn),
+    description,
+    modifier
+      .size(markerSize)
+      .controlBlur()
+      .background(ControlBackground, CircleShape)
+      .padding(2.dp),
+    tint = if (active) BurnOrange else Color.White,
+  )
+}
+
+@Composable
 private fun Marker(
-  result: SaveResult?,
+  status: FileStatus?,
   selected: Boolean,
-  description: String,
   modifier: Modifier,
 ) {
-  if (result == null) {
+  if (status == null) {
     val decoration =
       if (selected) {
         Modifier.background(MaterialTheme.colorScheme.primary, CircleShape)
       } else {
         Modifier
-          .background(Color.Black.copy(alpha = .35f), CircleShape)
+          .controlBlur()
+          .background(Color.Black.copy(alpha = .5f), CircleShape)
           .border(1.5.dp, Color.White, CircleShape)
       }
 
     Box(
       modifier
-        .size(24.dp)
+        .size(markerSize)
         .then(decoration),
       contentAlignment = Alignment.Center,
     ) {
@@ -636,28 +719,6 @@ private fun Marker(
       }
     }
   } else {
-    val failed = result is SaveResult.Failed
-
-    val colors = MaterialTheme.colorScheme
-    val color = if (failed) colors.tertiary else colors.onSurface
-
-    Row(
-      modifier
-        .clip(CircleShape)
-        .background(colors.surfaceContainerHigh.copy(alpha = .90f))
-        .border(1.dp, color.copy(alpha = .22f), CircleShape)
-        .padding(horizontal = 8.dp, vertical = 3.dp),
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Icon(
-        painterResource(if (failed) R.drawable.ic_warning else R.drawable.ic_check),
-        null,
-        Modifier.size(15.dp),
-        tint = color,
-      )
-
-      Text(description, color = color, style = MaterialTheme.typography.bodySmall)
-    }
+    StatusBadge(status, modifier)
   }
 }

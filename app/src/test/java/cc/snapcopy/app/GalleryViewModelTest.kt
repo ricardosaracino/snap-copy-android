@@ -6,7 +6,9 @@ import cc.snapcopy.app.data.DeleteOrder
 import cc.snapcopy.app.data.Destination
 import cc.snapcopy.app.data.FolderAccess
 import cc.snapcopy.app.data.InvalidSecureData
+import cc.snapcopy.app.data.SaveOutcome
 import cc.snapcopy.app.data.SecureTransfers
+import cc.snapcopy.app.data.TransferEvent
 import cc.snapcopy.app.data.TransferFile
 import cc.snapcopy.app.data.TransferKeyMismatch
 import cc.snapcopy.app.data.TransferLink
@@ -14,8 +16,12 @@ import cc.snapcopy.app.data.TransferRequests
 import cc.snapcopy.app.data.TransferUnavailable
 import cc.snapcopy.app.data.Transfers
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -38,9 +44,14 @@ class GalleryViewModelTest {
     private val attempts = mutableListOf<String>()
     private val progressAtStart = mutableMapOf<String, BatchProgress?>()
     private var listFails = false
+    private var unavailable = false
     private var listCalls = 0
+    private var listGate: CompletableDeferred<Unit>? = null
+    private val observers = CoroutineScope(dispatcher)
+    private val updates = MutableSharedFlow<TransferEvent>(extraBufferCapacity = 64)
     private var now = Instant.parse("2026-12-15T00:00:00Z")
     private var listing = files
+    private var outcomes = emptyMap<String, SaveOutcome>()
     private var available = true
     private var folderError = false
     private val failures = mutableSetOf<String>()
@@ -52,8 +63,11 @@ class GalleryViewModelTest {
     private val api = object : Transfers {
         override suspend fun list(id: String, requests: TransferRequests): List<TransferFile> {
             listCalls++
+            val snapshot = listing
+            listGate?.await()
             if (listFails) throw IOException()
-            return listing
+            if (unavailable) throw TransferUnavailable()
+            return snapshot
         }
 
         override suspend fun save(
@@ -62,7 +76,7 @@ class GalleryViewModelTest {
             destination: Destination,
             requests: TransferRequests,
             progress: (Long) -> Unit,
-        ) {
+        ): SaveOutcome {
             attempts.add(file.key)
             progressAtStart[file.key] = model.state.value.progress
             reportBytes = progress
@@ -70,6 +84,7 @@ class GalleryViewModelTest {
             requests.checkActive()
             if (file.key in failures) throw IOException("File is no longer available.")
             progress(file.size ?: 10L)
+            return outcomes[file.key] ?: SaveOutcome.SAVED
         }
     }
     private val savedFiles = MemoryFiles()
@@ -102,6 +117,8 @@ class GalleryViewModelTest {
 
     @After
     fun reset() {
+        observers.cancel()
+        dispatcher.scheduler.runCurrent()
         Dispatchers.resetMain()
     }
 
@@ -110,6 +127,7 @@ class GalleryViewModelTest {
         var closed = false
         var keyBytes: ByteArray? = null
         var lists = 0
+        var secureFiles = listOf(files.first())
         var saves = 0
         override suspend fun unlock(secret: ByteArray, requests: TransferRequests) {
             keyBytes = secret
@@ -119,7 +137,7 @@ class GalleryViewModelTest {
 
         override suspend fun list(id: String, requests: TransferRequests): List<TransferFile> {
             lists++
-            return listOf(files.first())
+            return secureFiles
         }
 
         override suspend fun save(
@@ -128,9 +146,10 @@ class GalleryViewModelTest {
             destination: Destination,
             requests: TransferRequests,
             progress: (Long) -> Unit,
-        ) {
+        ): SaveOutcome {
             saves++
             if (file.key == pauseOn) gate.await()
+            return SaveOutcome.SAVED
         }
 
         override fun close() {
@@ -144,6 +163,252 @@ class GalleryViewModelTest {
         gallery.unlock("correct")
         dispatcher.scheduler.runCurrent()
         return gallery
+    }
+
+    private fun observeGallery() {
+        listing = files
+        model.reload()
+        observers.launch { model.observeTransfers { _, _ -> updates } }
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(1, updates.subscriptionCount.value)
+    }
+
+    private fun sendBurst() {
+        repeat(20) { assertTrue(updates.tryEmit(TransferEvent.CHANGED)) }
+        dispatcher.scheduler.advanceUntilIdle()
+    }
+
+    @Test
+    fun liveBurstsQueueOneFollowUpAndManualRefreshSharesTheRequest() {
+        observeGallery()
+        val before = listCalls
+        val hold = CompletableDeferred<Unit>()
+        listGate = hold
+        sendBurst()
+        assertFalse(model.state.value.refreshing)
+        assertEquals(before + 1, listCalls)
+        model.reload()
+        assertTrue(model.state.value.refreshing)
+        sendBurst()
+        sendBurst()
+        assertEquals(before + 1, listCalls)
+        listing = listing.drop(1)
+        hold.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(before + 2, listCalls)
+        assertEquals(listing, model.state.value.files)
+        assertFalse(model.state.value.refreshing)
+        assertEquals(1, updates.subscriptionCount.value)
+    }
+
+    @Test
+    fun liveSignalsDuringASaveReconcileOnceAndPreserveItsOriginalTargets() {
+        observeGallery()
+        val before = listCalls
+        pauseOn = "a"
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        listing = listing.drop(1) + TransferFile("new", "new.png", 4, null)
+        sendBurst()
+        sendBurst()
+        assertEquals(before, listCalls)
+        assertEquals(listOf("a"), attempts)
+        gate.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(before + 1, listCalls)
+        assertEquals(listOf("a", "b", "c", "d"), attempts)
+        assertEquals(setOf("new"), model.state.value.selected)
+        assertEquals(setOf("b", "c", "d"), model.state.value.results.keys)
+    }
+
+    @Test
+    fun liveDeletionDisablesTheRowImmediatelyAndRetiresItWithoutDroppingASameNameReplacement() {
+        observeGallery()
+        val old = files[1]
+        val replacement = old.copy(uuid = "replacement")
+        listing = files - old + replacement
+        updates.tryEmit(TransferEvent.CHANGED)
+        dispatcher.scheduler.advanceTimeBy(201)
+        dispatcher.scheduler.runCurrent()
+        val changed = model.state.value
+        assertEquals(listing, changed.files)
+        assertEquals(old, changed.displayedFiles()[1])
+        assertEquals(setOf(old.key), changed.deleted.keys)
+        assertFalse(old.key in changed.selected)
+        assertTrue(replacement.key in changed.selected)
+        model.toggle(old.key)
+        model.download()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(listing.map(TransferFile::key), attempts)
+        assertEquals(SaveResult.Saved, model.state.value.results[replacement.key])
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(model.state.value.deleted.isEmpty())
+        assertEquals(listing, model.state.value.displayedFiles())
+    }
+
+    @Test
+    fun expiryAndAnUnavailableTransferNeverCountAsRemoteFileDeletions() {
+        observeGallery()
+        listing = files.map { it.copy(expiresAt = now) }
+        model.reload()
+        dispatcher.scheduler.runCurrent()
+        assertTrue(model.state.value.files.isEmpty())
+        assertTrue(model.state.value.deleted.isEmpty())
+        listing = files
+        model.reload()
+        dispatcher.scheduler.runCurrent()
+        unavailable = true
+        sendBurst()
+        assertNotNull(model.state.value.listError)
+        assertTrue(model.state.value.displayedFiles().isEmpty())
+        assertTrue(model.state.value.selected.isEmpty())
+        assertTrue(model.state.value.burned.isEmpty())
+        assertEquals(0, updates.subscriptionCount.value)
+    }
+
+    @Test
+    fun losingAccessDuringALiveRefreshKeepsLocalCleanupOpen() {
+        observeGallery()
+        val hold = CompletableDeferred<Unit>()
+        listGate = hold
+        sendBurst()
+        model.deduplicate()
+        val cleanup = model.state.value.cleanup
+        assertTrue(cleanup is Cleanup.Choose)
+        unavailable = true
+        hold.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertNotNull(model.state.value.listError)
+        assertEquals(cleanup, model.state.value.cleanup)
+        assertTrue(model.state.value.files.isEmpty())
+        model.cancelCleanup()
+        assertFalse(model.state.value.locked)
+    }
+
+    @Test
+    fun restoredFilesAndNewTransfersOutliveEarlierDeletionTimers() {
+        listing = files.drop(1)
+        model.reload()
+        dispatcher.scheduler.runCurrent()
+        val first = model.state.value.deleted.getValue("a")
+        dispatcher.scheduler.advanceTimeBy(500)
+        listing = files
+        model.reload()
+        dispatcher.scheduler.runCurrent()
+        assertTrue(model.state.value.deleted.isEmpty())
+        assertEquals(files, model.state.value.displayedFiles())
+        listing = files.drop(1)
+        model.reload()
+        dispatcher.scheduler.runCurrent()
+        assertTrue(first !== model.state.value.deleted.getValue("a"))
+        dispatcher.scheduler.advanceTimeBy(600)
+        assertTrue("a" in model.state.value.deleted)
+        listing = files
+        model.open(TransferLink("another"))
+        dispatcher.scheduler.advanceUntilIdle()
+        assertTrue(model.state.value.deleted.isEmpty())
+        assertEquals(files, model.state.value.displayedFiles())
+    }
+
+    @Test
+    fun stoppingDropsQueuedLiveWorkWithoutCancellingTheSave() {
+        observeGallery()
+        val before = listCalls
+        pauseOn = "b"
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        sendBurst()
+        observers.cancel()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(0, updates.subscriptionCount.value)
+        gate.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(before, listCalls)
+        assertEquals(files.size, model.state.value.results.size)
+        assertFalse(model.state.value.hasFailures)
+
+        model.onForeground()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(before + 1, listCalls)
+    }
+
+    @Test
+    fun failedLiveRefreshKeepsTheGalleryUsableForManualRefresh() {
+        observeGallery()
+        val before = model.state.value
+        listFails = true
+        sendBurst()
+        assertEquals(before, model.state.value)
+        listFails = false
+        listing = listing.drop(1)
+        model.reload()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(before.listRevision + 1, model.state.value.listRevision)
+        assertEquals(listing, model.state.value.files)
+    }
+
+    @Test
+    fun switchingTransfersDropsPendingSignalsAndLateListings() {
+        observeGallery()
+        val before = listCalls
+        val hold = CompletableDeferred<Unit>()
+        listGate = hold
+        sendBurst()
+        updates.tryEmit(TransferEvent.CHANGED)
+        dispatcher.scheduler.runCurrent()
+        listGate = null
+        listing = emptyList()
+        model.open(TransferLink("two"))
+        dispatcher.scheduler.advanceUntilIdle()
+        hold.complete(Unit)
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(before + 2, listCalls)
+        assertEquals("two", model.state.value.id)
+        assertTrue(model.state.value.files.isEmpty())
+        assertEquals(1, updates.subscriptionCount.value)
+        model.home()
+        dispatcher.scheduler.runCurrent()
+        assertEquals(0, updates.subscriptionCount.value)
+    }
+
+    @Test
+    fun aLockedSecureGalleryDropsTheSubscriptionAndPendingRefresh() {
+        val session = Secure().apply { secureFiles = listOf(files.first()) }
+        val gallery = unlockedGallery(session)
+        observers.launch {
+            gallery.observeTransfers { id, secure ->
+                assertEquals("one", id)
+                assertTrue(secure)
+                updates
+            }
+        }
+        dispatcher.scheduler.runCurrent()
+        assertEquals(1, updates.subscriptionCount.value)
+        updates.tryEmit(TransferEvent.CHANGED)
+        dispatcher.scheduler.runCurrent()
+        gallery.relock()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(0, updates.subscriptionCount.value)
+        assertEquals(1, session.lists)
+        assertTrue(gallery.state.value.galleryHidden)
+        assertTrue(session.closed)
+    }
+
+    @Test
+    fun burnedFilesStayGoneAndAnUncertainSaveCannotBeRetriedAsADownload() {
+        outcomes = mapOf("a" to SaveOutcome.BURNED, "b" to SaveOutcome.UNCONFIRMED)
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        val current = model.state.value
+        assertEquals(setOf("a"), current.burned)
+        assertEquals(setOf("b"), current.unconfirmed)
+        assertEquals(files.drop(1), current.files)
+        assertEquals(SaveResult.Saved, current.results["b"])
+        assertTrue(current.selected.isEmpty())
+        assertFalse(current.hasFailures)
+        model.download()
+        dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(listOf("a", "b", "c", "d"), attempts)
     }
 
     @Test

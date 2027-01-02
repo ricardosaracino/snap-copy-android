@@ -1,11 +1,10 @@
 package cc.snapcopy.app.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import org.json.JSONException
@@ -14,7 +13,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.time.Instant
 import java.time.format.DateTimeParseException
-import java.util.concurrent.TimeUnit
 
 internal class InvalidTransferException(cause: Throwable? = null) :
   IOException("This transfer has an invalid file list.", cause)
@@ -23,6 +21,13 @@ internal class TransferUnavailable : IOException("File is no longer available.")
 
 internal fun fileUuid(value: Any?): String =
   (value as? String)?.takeIf(canonicalUuidV4::matches) ?: throw InvalidTransferException()
+
+enum class SaveOutcome {
+
+  SAVED,
+  BURNED,
+  UNCONFIRMED,
+}
 
 interface Transfers {
 
@@ -34,7 +39,7 @@ interface Transfers {
     destination: Destination,
     requests: TransferRequests,
     progress: (bytes: Long) -> Unit,
-  )
+  ): SaveOutcome
 }
 
 fun interface OriginalWriter {
@@ -48,13 +53,6 @@ fun interface OriginalWriter {
     progress: (bytes: Long) -> Unit,
   )
 }
-
-internal val apiBase = "https://snapcopy.cc/api/v2/".toHttpUrl()
-
-internal val transferHttp = OkHttpClient.Builder()
-  .followRedirects(followRedirects = false)
-  .readTimeout(30, TimeUnit.SECONDS)
-  .build()
 
 /** Both modes use the same HTTP, cancellation, progress and destination handling. */
 abstract class TransferApi(
@@ -84,6 +82,8 @@ abstract class TransferApi(
 
   protected open fun received(response: Response) = Unit
 
+  protected open fun consumed(file: TransferFile) = Unit
+
   protected open fun listed(files: List<TransferFile>) = Unit
 
   protected fun <T> get(
@@ -91,6 +91,7 @@ abstract class TransferApi(
     route: String,
     id: String,
     uuid: String? = null,
+    headers: (Response) -> Unit = {},
     read: (Response) -> T,
   ): T {
     require(id.isTransferIdentifier())
@@ -99,7 +100,7 @@ abstract class TransferApi(
     if (uuid != null) url.addPathSegment(fileUuid(uuid))
 
     val request = Request.Builder().url(url.build()).build()
-    return requests.execute(calls.newCall(request)) { response ->
+    return requests.execute(calls.newCall(request), headers) { response ->
       received(response)
       read(response)
     }
@@ -120,7 +121,8 @@ abstract class TransferApi(
       checkAccess(id)
       get(requests, "download", id) { response ->
         try {
-          val files = JSONObject(response.body.string()).getJSONArray("files")
+          val listing = JSONObject(response.body.string())
+          val files = listing.getJSONArray("files")
           val seen = HashSet<String>(files.length())
 
           List(files.length()) { index ->
@@ -129,7 +131,12 @@ abstract class TransferApi(
             val uuid = fileUuid(file.opt("uuid"))
             if (!seen.add(uuid)) throw InvalidTransferException()
 
-            entry(id, uuid, file, file.expiry())
+            val burn = file.opt("burn") as? Boolean ?: throw InvalidTransferException()
+            val item = entry(id, uuid, file, file.expiry())
+            if (item.size == null || item.expiresAt == null) {
+              throw InvalidTransferException()
+            }
+            item.copy(burn = burn)
           }.also {
             requests.checkActive()
             listed(it)
@@ -150,13 +157,34 @@ abstract class TransferApi(
     checkAccess(id)
     val uuid = file.uuid ?: throw InvalidTransferException()
     if (file.isExpired(now())) throw TransferUnavailable()
-    get(requests, "download", id, uuid) { response ->
-      // The file may have expired while waiting for the response headers.
-      if (file.isExpired(now())) throw TransferUnavailable()
-      val content = original(id, file, response, requests)
-      content.input.use { input ->
-        writer.write(destination, content.name, input, content.length, requests, progress)
+    val claim = DownloadClaim(base, id, fileUuid(uuid), calls)
+    var saved = false
+    try {
+      get(requests, "download", id, uuid, headers = { claim.capture(it, file) }) { response ->
+        if (file.isExpired(now())) throw TransferUnavailable()
+        val content = original(id, file, response, requests)
+        content.input.use { input ->
+          // AndroidStorage checks EOF and length, closes the output and publishes MediaStore.
+          writer.write(destination, content.name, input, content.length, requests, progress)
+          saved = true
+        }
       }
+    } finally {
+      if (!saved) claim.release()
+    }
+
+    // Once published, cancellation can stop the next save but must never undo this one.
+    requests.confirming(file)
+    val confirmed = withContext(NonCancellable) {
+      claim.confirm(file.burn) { !file.isExpired(now()) }
+    }
+    when {
+      !confirmed -> SaveOutcome.UNCONFIRMED
+      file.burn -> {
+        consumed(file)
+        SaveOutcome.BURNED
+      }
+      else -> SaveOutcome.SAVED
     }
   }
 }

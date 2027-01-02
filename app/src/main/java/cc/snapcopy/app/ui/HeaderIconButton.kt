@@ -1,8 +1,8 @@
 package cc.snapcopy.app.ui
 
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
@@ -28,13 +28,23 @@ internal fun BoxScope.HeaderBackButton(
   enabled: Boolean = true,
   contentDescription: String = "Back",
 ) {
-  HeaderIconButton(
-    icon = R.drawable.ic_back,
-    contentDescription = contentDescription,
-    onClick = onClick,
-    modifier = Modifier.align(Alignment.TopStart),
-    enabled = enabled,
-  )
+  HeaderControls(Modifier.align(Alignment.TopStart)) {
+    HeaderIconButton(R.drawable.ic_back, contentDescription, onClick, enabled)
+  }
+}
+
+@Composable
+internal fun HeaderControls(modifier: Modifier, content: @Composable () -> Unit) {
+  FloatingControlSurface(
+    modifier
+      .windowInsetsPadding(
+        WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+      )
+      .padding(horizontal = HeaderButtonInset)
+      .padding(top = 4.dp),
+  ) {
+    Row { content() }
+  }
 }
 
 @Composable
@@ -42,22 +52,9 @@ internal fun HeaderIconButton(
   @DrawableRes icon: Int,
   contentDescription: String,
   onClick: () -> Unit,
-  modifier: Modifier,
   enabled: Boolean,
-  menu: @Composable () -> Unit = {},
 ) {
-  Box(
-    modifier
-      .windowInsetsPadding(
-        WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-      )
-      .padding(start = HeaderButtonInset, top = 4.dp, end = HeaderButtonInset),
-  ) {
-    FloatingControlSurface(Modifier.size(HeaderButtonSize)) {
-      IconButton(onClick = onClick, enabled = enabled) {
-        Icon(painterResource(icon), contentDescription)
-      }
-    }
-    menu()
+  IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(HeaderButtonSize)) {
+    Icon(painterResource(icon), contentDescription)
   }
 }

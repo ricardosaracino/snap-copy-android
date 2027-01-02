@@ -49,9 +49,6 @@ import cc.snapcopy.app.BatchProgress
 import cc.snapcopy.app.GalleryState
 import cc.snapcopy.app.R
 import cc.snapcopy.app.SaveResult
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
@@ -70,6 +67,7 @@ internal fun SnapCopyScreen(
   onRelock: () -> Unit = {},
   onChoose: () -> Unit = {},
   onUpload: () -> Unit = {},
+  onBurn: (String?) -> Unit = {},
   showToast: (String) -> Unit = rememberToast(),
   onDismissNotice: () -> Unit,
 ) {
@@ -104,46 +102,37 @@ internal fun SnapCopyScreen(
     }
   }
 
-  Box(
-    Modifier
-      .fillMaxSize()
-      .background(MaterialTheme.colorScheme.background),
-  ) {
-    // Restore the scroll position when the splash gives way to the same transfer.
-    val galleryState = key(state.id, state.secure, state.galleryHidden) {
-      rememberSaveableStateHolder()
-    }
-
-    if (showGallery) {
-      galleryState.SaveableStateProvider("gallery") {
-        val counts = remember(state.results, state.files.size, state.selected.size, send != null) {
-          state.gallerySummary()
-        }
-
-        val upload = remember(send?.deadline, state.secure) {
-          send?.deadline?.let {
-            val time = DateTimeFormatter.ofPattern("h:mm:ss\u202Fa", Locale.US)
-              .withZone(ZoneId.systemDefault()).format(it)
-            UploadHeader(
-              title = if (state.secure) "Send with Secure Copy" else "Send with Standard Copy",
-              deadline = "You can add files until $time.",
-            )
-          }
-        }
-
-        TransferGallery(
-          state = state,
-          counts = counts,
-          onToggle = onToggle,
-          onFailure = onFailure,
-          onRefresh = requestRefresh,
-          upload = upload,
-        )
+  ControlBackdrop(
+    modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+    background = {
+      // Restore the scroll position when the splash gives way to the same transfer.
+      val galleryState = key(state.id, state.secure, state.galleryHidden) {
+        rememberSaveableStateHolder()
       }
-    } else {
-      TransferStatus(loading = state.loading, error = state.listError, onRetry = onRetryList)
-    }
 
+      if (showGallery) {
+        galleryState.SaveableStateProvider("gallery") {
+          val counts = remember(
+            state.results, state.burned.size, state.files.size, state.selected.size, send != null,
+          ) {
+            state.gallerySummary()
+          }
+
+          TransferGallery(
+            state = state,
+            counts = counts,
+            onToggle = onToggle,
+            onFailure = onFailure,
+            onRefresh = requestRefresh,
+            scanBusy = scanBusy,
+            onBurn = onBurn,
+          )
+        }
+      } else {
+        TransferStatus(loading = state.loading, error = state.listError, onRetry = onRetryList)
+      }
+    },
+  ) {
     if (!state.galleryHidden) {
       if (showGallery || send != null) {
         HeaderBackButton(onClick = onBack, enabled = available)
@@ -151,8 +140,8 @@ internal fun SnapCopyScreen(
       GalleryOptions(
         enabled = available,
         folderEnabled = !state.loading,
+        onLock = if (state.secure && (send == null || showGallery)) onRelock else null,
         onSelect = onOption,
-        modifier = Modifier.align(Alignment.TopEnd),
       )
     }
 
@@ -176,9 +165,9 @@ internal fun SnapCopyScreen(
         }
       }
 
-      val showLock = state.secure && !state.galleryHidden && (send == null || showGallery)
       val showTransfer = showGallery && state.files.isNotEmpty()
-      val actionCount = 2 + (if (showLock) 1 else 0) + (if (showTransfer) 1 else 0)
+      val burn = if (showTransfer && available) state.burnAction() else null
+      val actionCount = 2 + (if (burn != null) 1 else 0) + (if (showTransfer) 1 else 0)
 
       FloatingControlSurface(Modifier.testTag("gallery-actions")) {
         Row(
@@ -189,27 +178,29 @@ internal fun SnapCopyScreen(
             .fillMaxWidth(actionCount / 4f),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          if (showLock) {
-            PillAction(R.drawable.ic_lock, "Lock", available, onRelock)
-          }
-
           if (send != null) {
             PillAction(
               R.drawable.ic_folder,
               "Choose files",
               available && showGallery && !state.refreshing,
-              onChoose,
+              action = onChoose,
             )
           } else {
             PillAction(
               R.drawable.ic_deduplicate,
               "Dedup",
               available && !state.loading && !state.refreshing,
-              onDeduplicate,
+              action = onDeduplicate,
             )
           }
 
-          PillAction(R.drawable.ic_qr_code, "Scan", available, onScan)
+          PillAction(R.drawable.ic_qr_code, "Scan", available, action = onScan)
+
+          if (burn != null) {
+            PillAction(R.drawable.ic_burn, "Burn", enabled = true, description = burn) {
+              onBurn(null)
+            }
+          }
 
           if (showTransfer) {
             val retry = remember(state.results, state.selected.isEmpty(), send != null) {
@@ -226,7 +217,8 @@ internal fun SnapCopyScreen(
                 send != null -> "Upload"
                 else -> "Download"
               },
-              available && !state.refreshing && (retry || state.selected.isNotEmpty()),
+              available && !state.refreshing && send?.changingBurn.isNullOrEmpty() &&
+                (retry || state.selected.isNotEmpty()),
             ) { if (send == null) onDownload(retry) else onUpload() }
           }
         }
@@ -248,14 +240,7 @@ private fun TransferStatus(loading: Boolean, error: String?, onRetry: () -> Unit
 
     val showScanInstruction = !loading && error == null
 
-    val expandedHeight = expandedCoverHeight(maxWidth, maxHeight, safeTop + 64.dp)
-
-    val headerHeight =
-      if (showScanInstruction) {
-        expandedHeight.coerceAtMost(maxHeight * .4f)
-      } else {
-        expandedHeight
-      }
+    val headerHeight = expandedCoverHeight(maxWidth, maxHeight, safeTop + 64.dp)
 
     Column(Modifier.fillMaxSize()) {
       TransferCover(height = headerHeight, safeTop = safeTop)
@@ -300,7 +285,13 @@ private fun TransferStatus(loading: Boolean, error: String?, onRetry: () -> Unit
 }
 
 @Composable
-private fun RowScope.PillAction(icon: Int, label: String, enabled: Boolean, action: () -> Unit) {
+private fun RowScope.PillAction(
+  icon: Int,
+  label: String,
+  enabled: Boolean,
+  description: String? = null,
+  action: () -> Unit,
+) {
   TextButton(
     onClick = action,
     modifier = Modifier.weight(1f),
@@ -308,7 +299,7 @@ private fun RowScope.PillAction(icon: Int, label: String, enabled: Boolean, acti
     contentPadding = PaddingValues(vertical = 3.dp),
   ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-      Icon(painterResource(icon), null, Modifier.size(23.dp))
+      Icon(painterResource(icon), description, Modifier.size(23.dp))
 
       Text(
         label,
@@ -320,13 +311,45 @@ private fun RowScope.PillAction(icon: Int, label: String, enabled: Boolean, acti
   }
 }
 
+private fun GalleryState.burnAction(): String? {
+  if (send?.deadline == null || refreshing || send.changingBurn.isNotEmpty()) return null
+  var action: String? = null
+  for (file in files) {
+    if (!canBurn(file.key)) continue
+    if (!file.burn) return "Burn all"
+    action = "Turn off burn for all"
+  }
+  return action
+}
+
 internal fun fileCount(count: Int): String = if (count == 1) "1 file" else "$count files"
 
 private fun GalleryState.gallerySummary(): String {
-  if (results.isEmpty()) return "${fileCount(files.size)} · ${selected.size} selected"
+  if (results.isEmpty() && burned.isEmpty()) {
+    return "${fileCount(files.size)} · ${selected.size} selected"
+  }
 
-  val failed = results.values.count { it is SaveResult.Failed }
-  return saveSummary(results.size - failed, failed, ignoredCount, send != null)
+  // A burned upload moves from results to burned when its tile disappears.
+  var removed = burned.size
+  var transferred = 0
+  var failed = 0
+  for (result in results.values) {
+    when (result) {
+      SaveResult.Burned -> removed++
+      SaveResult.Transferred -> transferred++
+      is SaveResult.Failed -> failed++
+      SaveResult.Saved, SaveResult.Sent -> Unit
+    }
+  }
+  val completed = results.size - failed + burned.size
+  val action = if (send == null) "saved" else "sent"
+  return buildList {
+    if (completed > 0) add("$completed $action")
+    if (send != null && transferred + removed > 0) add("${transferred + removed} transferred")
+    if (removed > 0) add("$removed burned")
+    if (failed > 0) add("$failed failed")
+    if (ignoredCount > 0) add("$ignoredCount ignored")
+  }.joinToString(" · ")
 }
 
 private fun saveSummary(saved: Int, failed: Int, ignored: Int, sending: Boolean): String {
@@ -355,6 +378,15 @@ private fun TransferProgress(progress: BatchProgress, sending: Boolean, cancel: 
       }
     }
     DialogProgress(progress.fraction)
+    if (progress.confirmingKey != null || progress.burned > 0) {
+      Text(
+        when {
+          progress.burning -> "Burning… · ${progress.burned} burned"
+          progress.confirmingKey != null -> "Confirming transfer…"
+          else -> "${progress.burned} burned"
+        },
+      )
+    }
     Text(
       "$action keeps your phone awake while this app is open. " +
         "The screen dims after 30 seconds of inactivity. Touch to brighten.",
